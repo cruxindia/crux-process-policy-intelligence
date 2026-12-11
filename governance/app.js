@@ -1,0 +1,379 @@
+/* CRUX Policy – one place to answer, read and change the company's policies.
+   Data lives in Supabase and is reached only through checked functions with each person's own link (?k=...). */
+'use strict';
+const SUPA = 'https://pahzxpileudulljgaciw.supabase.co', PUB = 'sb_publishable_L2ykSIC91lAxg1Verk-8yQ_rP9-p80F';
+const S = { k: null, me: null, meta: {}, qs: [], ans: {}, docs: [], dmap: {}, projects: [], dept: null, qi: {}, extra: {}, docCache: {}, since: null, view: 'questions', busy: {} };
+const $ = (s, el = document) => el.querySelector(s);
+const E = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const toast = (m, ms = 2600) => { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), ms); };
+const when = t => t ? new Date(t).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+
+async function rpc(fn, body) {
+  const r = await fetch(`${SUPA}/rest/v1/rpc/${fn}`, { method: 'POST', headers: { apikey: PUB, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => null);
+  if (!r.ok) throw new Error((j && (j.message || j.hint)) || ('Error ' + r.status));
+  return j;
+}
+async function fn(body) {
+  const r = await fetch(`${SUPA}/functions/v1/gq-apply`, { method: 'POST', headers: { apikey: PUB, 'Content-Type': 'application/json' }, body: JSON.stringify({ k: S.k, ...body }) });
+  const j = await r.json().catch(() => ({ error: 'No response' }));
+  if (!r.ok || j.error) throw new Error(j.error || ('Error ' + r.status));
+  return j;
+}
+
+/* ---------------- values written into the documents ---------------- */
+function inr(n) { let s = String(Math.round(+n)), h = s.slice(0, -3), t = s.slice(-3); while (h.length > 2) { t = h.slice(-2) + ',' + t; h = h.slice(0, -2); } return h ? h + ',' + t : t; }
+function fmt(kind, v) {
+  if (v === undefined || v === null || v === '') return null;
+  switch (kind) {
+    case 'ordinal': { const n = +v, s = (n % 100 >= 10 && n % 100 <= 20) ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] || 'th'); return n + s; }
+    case 'int': return String(parseInt(v, 10));
+    case 'days': return parseInt(v, 10) + ' days';
+    case 'rupee': return '₹' + inr(v);
+    case 'rupee_holds': return '₹' + inr(v) + ' (holds)';
+    case 'upto_pct': return 'Up to ' + parseInt(v, 10) + '%';
+    default: return String(v);
+  }
+}
+function paramValues() {
+  const out = {};
+  for (const q of S.qs) if (q.type === 'value') { const a = S.ans[q.id]; if (a && a.value && typeof a.value === 'object') for (const f of q.fields || []) if (a.value[f.param] !== undefined && a.value[f.param] !== '') out[f.param] = a.value[f.param]; }
+  return out;
+}
+function inl(s) {
+  const P = S.pv || {};
+  let h = E(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+  return h.replace(/⟦p:([a-z_]+)\|([^⟧]*)⟧/g, (m, name, def) => {
+    const kind = (S.meta.params || {})[name]?.fmt, v = fmt(kind, P[name]);
+    return `<span class="pv${v ? ' set' : ''}" data-p="${name}" title="${v ? 'Set by a department answer' : 'Standard value – a department can change it'}">${v ? E(v) : def}</span>`;
+  });
+}
+
+/* ---------------- document rendering (same layout as the books) ---------------- */
+function blocks(bl, sn, svg) {
+  let h = '', k = 0;
+  for (const b of bl || []) {
+    if (!b || typeof b !== 'object') continue;
+    if ('h2' in b) { k++; h += `<h3>${sn}.${k} ${inl(b.h2)}</h3>`; }
+    else if ('p' in b) h += `<p>${inl(b.p)}</p>`;
+    else if ('note' in b) h += `<div class="note">${inl(b.note)}</div>`;
+    else if ('b' in b) h += '<ul>' + b.b.map(x => `<li>${inl(x)}</li>`).join('') + '</ul>';
+    else if ('n' in b) h += '<ol>' + b.n.map(x => `<li>${inl(x)}</li>`).join('') + '</ol>';
+    else if ('fig' in b) { if (svg) h += `<figure>${svg}<figcaption>Figure – ${inl(b.caption || '')}</figcaption></figure>`; }
+    else if ('t' in b && b.t) {
+      const t = b.t, cls = c => ({ R: 'rr', A: 'ra', C: 'rc', I: 'ri' })[String(c).trim().charAt(0).toUpperCase()] || '';
+      h += '<div style="overflow-x:auto"><table><thead><tr>' + (t.cols || []).map(c => `<th>${inl(c)}</th>`).join('') + '</tr></thead><tbody>' +
+        (t.rows || []).map(r => '<tr>' + r.map((c, i) => t.raci && i ? `<td class="${cls(c)}">${E(c)}</td>` : `<td>${inl(c)}</td>`).join('') + '</tr>').join('') + '</tbody></table></div>';
+    }
+  }
+  return h;
+}
+function docHTML(d) {
+  const m = (d.spec && d.spec.meta) || {};
+  let n = 0;
+  const secs = (d.spec.sections || []).map(s => { n++; return `<h2>${n}. ${E(s.h)}</h2>` + blocks(s.blocks, n, d.svg); }).join('');
+  const conf = S.qs.filter(q => (q.docs || []).includes(d.id) && S.ans[q.id]).map(q => `<div><b>${E(deptName(q.dept))}:</b> ${E(answerText(q, S.ans[q.id]))} <span class="mut small">· ${E(S.ans[q.id].by || '')}, ${when(S.ans[q.id].at)}</span></div>`).join('');
+  return `<article class="doc"><div class="ctl">CRUX_${E(d.id)} · Version 1.${d.v - 1}${d.v > 1 ? ` · updated ${when(d.u)} by ${E(d.by || '')}` : ''} · Owner: ${E(d.owner || m.owner || '')}</div><h1>${E(d.title)}</h1>
+    ${conf ? `<div class="conf"><b>What the departments confirmed</b>${conf}</div>` : ''}${secs}</article>`;
+}
+
+/* ---------------- helpers ---------------- */
+const deptName = k => ((S.meta.depts || []).find(d => d[0] === k) || [k, k])[1];
+const docTitle = id => (S.dmap[id] || {}).t || id;
+const canDept = d => S.me.admin || S.me.dept === 'all' || S.me.dept === d;
+function answerText(q, a) {
+  const v = a.value;
+  if (q.type === 'practice') return ({ yes: 'Yes, this is what we do', diff: 'We do it differently: ' + (v.how || ''), partly: 'Partly in place' + (v.how ? ': ' + v.how : ''), no: 'Not done yet' + (v.how ? ': ' + v.how : ''), na: 'Not applicable' })[v.s] || '';
+  if (q.type === 'value') return (q.fields || []).map(f => `${f.label}: ${fmt(f.fmt, v[f.param]) ?? v[f.param]}`).join(' · ');
+  if (Array.isArray(v.c)) return v.c.join(', ');
+  return v.c ?? v.t ?? '';
+}
+function deptQs(d) { return S.qs.filter(q => q.dept === d && (q.tier === 1 || (S.extra[d] || []).includes(q.id))); }
+function deptProgress(d) { const qs = S.qs.filter(q => q.dept === d && q.tier === 1); return [qs.filter(q => S.ans[q.id]).length, qs.length]; }
+
+/* ---------------- boot & polling ---------------- */
+async function boot() {
+  const u = new URL(location.href); let k = u.searchParams.get('k') || (location.hash.match(/k=([a-f0-9]+)/) || [])[1];
+  if (k) { try { localStorage.setItem('crux_k', k); } catch (e) {} u.searchParams.delete('k'); history.replaceState(null, '', u.pathname + u.search + location.hash.replace(/&?k=[a-f0-9]+/, '')); }
+  else { try { k = localStorage.getItem('crux_k'); } catch (e) {} }
+  if (!k) return noLink();
+  S.k = k;
+  try {
+    const b = await rpc('gq_boot', { p_k: k });
+    S.me = b.me; S.meta = b.meta || {}; S.qs = b.questions || []; S.ans = b.answers || {}; S.docs = b.docs || []; S.projects = b.projects || [];
+    S.dmap = Object.fromEntries(S.docs.map(d => [d.id, d])); S.pv = paramValues(); S.since = new Date().toISOString();
+    try { S.extra = JSON.parse(localStorage.getItem('crux_extra') || '{}'); } catch (e) {}
+  } catch (e) { return noLink(e.message); }
+  $('#who').textContent = S.me.name + (S.me.dept !== 'all' ? ' · ' + deptName(S.me.dept) : '');
+  const depts = (S.meta.depts || []).map(d => d[0]);
+  S.dept = S.me.dept !== 'all' ? S.me.dept : (depts.find(d => { const [a, n] = deptProgress(d); return a < n; }) || depts[0]);
+  window.addEventListener('hashchange', route); route();
+  setInterval(poll, 20000); document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+}
+function noLink(msg) {
+  $('#tabs').innerHTML = '';
+  $('#main').innerHTML = `<div class="card empty"><h1>Open your personal link</h1><p>This page opens from the personal link you were sent (it ends in <code>?k=…</code>).${msg ? '<br><br><span class="mut">' + E(msg) + '</span>' : ''}</p><p class="small mut">Ask the Business Excellence &amp; HR office for a link if you don't have one.</p></div>`;
+}
+async function poll() {
+  if (!S.k || document.hidden) return;
+  try {
+    const p = await rpc('gq_poll', { p_k: S.k, p_since: S.since }); S.since = p.now;
+    let ch = false;
+    for (const [q, a] of Object.entries(p.answers || {})) { S.ans[q] = a; ch = true; }
+    for (const d of p.docs || []) { const x = S.dmap[d.id]; if (x && (x.v !== d.v)) { Object.assign(x, d); delete S.docCache[d.id]; ch = true; } }
+    if (ch) {
+      S.pv = paramValues();
+      const busy = document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+      const h = location.hash.split('/');
+      if ((S.view === 'questions' && !busy && !$('.spin')) || S.view === 'changes' || (S.view === 'documents' && !h[1] && !busy)) route(true);
+      else if (S.view === 'documents' && h[1] && !S.docCache[h[1]] && !busy) route(true);
+    }
+  } catch (e) {}
+}
+
+/* ---------------- navigation ---------------- */
+function tabs() {
+  const t = [['questions', 'Questions'], ['documents', 'Documents'], ['books', 'Books'], ['changes', 'Changes']];
+  if (S.me.admin) t.push(['admin', 'People']);
+  $('#tabs').innerHTML = t.map(([k, l]) => `<a href="#${k}" class="${S.view === k ? 'on' : ''}">${l}</a>`).join('');
+}
+function route(keep) {
+  const h = location.hash.replace(/^#/, '') || 'questions', [v, a, b] = h.split('/');
+  S.view = v; tabs();
+  const y = keep ? scrollY : 0;
+  const views = { questions: vQuestions, documents: () => a ? vDoc(a) : vDocuments(), books: () => a ? vBook(a, b) : vBooks(), changes: vChanges, admin: vAdmin };
+  (views[v] || vQuestions)();
+  if (keep) scrollTo(0, y); else scrollTo(0, 0);
+}
+
+/* ---------------- Questions ---------------- */
+function vQuestions() {
+  const depts = S.meta.depts || [];
+  const chips = depts.map(([k, l]) => { const [a, n] = deptProgress(k); return `<button class="chip${k === S.dept ? ' on' : ''}${a === n ? ' done' : ''}" data-dept="${k}"><b>${E(l)}</b><span class="n">${a === n ? '✓' : a + '/' + n}</span></button>`; }).join('');
+  const qs = deptQs(S.dept);
+  let i = S.qi[S.dept];
+  if (i === undefined) { i = qs.findIndex(q => !S.ans[q.id]); if (i < 0) i = qs.length; S.qi[S.dept] = i; }
+  const done = qs.filter(q => S.ans[q.id]).length;
+  let body;
+  if (i >= qs.length) {
+    const more = S.qs.filter(q => q.dept === S.dept && q.tier === 2 && !(S.extra[S.dept] || []).includes(q.id));
+    body = `<div class="card"><div class="q">All done for ${E(deptName(S.dept))} ✓</div><p class="mut">${done} answers saved. They are already in the documents and the web books.</p>
+      <div class="row">${more.length ? `<button class="btn" id="more">Answer 5 more (${more.length} left)</button>` : ''}<button class="btn ghost" id="review">Review my answers</button></div></div>`;
+  } else body = questionCard(qs[i], i, qs.length);
+  $('#main').innerHTML = `<div class="chips noprint">${chips}</div><div class="bar"><i style="width:${qs.length ? Math.round(done / qs.length * 100) : 0}%"></i></div>${body}<div id="rev"></div>`;
+  $('#main').querySelectorAll('[data-dept]').forEach(b => b.onclick = () => { S.dept = b.dataset.dept; route(); });
+  const m = $('#more'); if (m) m.onclick = () => { const more = S.qs.filter(q => q.dept === S.dept && q.tier === 2 && !(S.extra[S.dept] || []).includes(q.id)).slice(0, 5); S.extra[S.dept] = [...(S.extra[S.dept] || []), ...more.map(q => q.id)]; try { localStorage.setItem('crux_extra', JSON.stringify(S.extra)); } catch (e) {} route(); };
+  const r = $('#review'); if (r) r.onclick = () => review(qs);
+  if (i < qs.length) wireQuestion(qs[i], i, qs.length);
+}
+function questionCard(q, i, n) {
+  const a = S.ans[q.id], v = a ? a.value : null, ro = !canDept(q.dept);
+  let ctl = '';
+  if (q.type === 'practice') {
+    const o = [['yes', 'Yes, this is what we do', ''], ['diff', 'We do it differently', 'Tell us how – the policy is rewritten to match'], ['partly', 'Partly', 'A project is drafted to finish it'], ['no', 'Not done yet', 'A project is drafted for management']];
+    ctl = `<div class="opts">${o.map(([k, l, s]) => `<button class="opt${v && v.s === k ? ' sel' : ''}" data-s="${k}"${ro ? ' disabled' : ''}>${l}${s ? `<small>${s}</small>` : ''}</button>`).join('')}</div>
+      <div id="how" style="display:${v && ['diff', 'partly', 'no'].includes(v.s) ? 'block' : 'none'}"><label class="f" id="howl">${v && v.s === 'diff' ? 'How is it done today?' : 'Anything management should know? (optional)'}</label><textarea id="howt" placeholder="Write it the way you would explain it to a new colleague">${E(v && v.how || '')}</textarea></div>
+      <div class="row" style="margin-top:6px"><button class="btn link" data-s="na"${ro ? ' disabled' : ''}>Not applicable to us</button></div>`;
+  } else if (q.type === 'value') {
+    ctl = `<div class="fields">${(q.fields || []).map(f => {
+      const cur = v && v[f.param] !== undefined ? v[f.param] : f.default;
+      const inp = f.kind === 'choice' ? `<select id="f_${f.param}">${f.options.map(o => `<option${String(o) === String(cur) ? ' selected' : ''}>${E(o)}</option>`).join('')}</select>`
+        : f.kind === 'time' ? `<input id="f_${f.param}" type="time" value="${E(cur)}">`
+        : `<div class="unit">${f.unit === '₹' ? '<span>₹</span>' : ''}<input id="f_${f.param}" type="number" inputmode="numeric" value="${E(cur)}"${f.min != null ? ` min="${f.min}"` : ''}${f.max != null ? ` max="${f.max}"` : ''}>${f.unit && f.unit !== '₹' ? `<span>${E(f.unit)}</span>` : ''}</div>`;
+      return `<div><label class="f" for="f_${f.param}">${E(f.label)}</label>${inp}</div>`; }).join('')}</div>`;
+  } else if (q.type === 'choice') {
+    const multi = /all that apply/i.test(q.help || ''), cur = v ? (Array.isArray(v.c) ? v.c : [v.c]) : [];
+    ctl = `<div class="opts" data-multi="${multi ? 1 : 0}">${q.options.map(o => `<button class="opt${cur.includes(o) ? ' sel' : ''}" data-c="${E(o)}"${ro ? ' disabled' : ''}>${E(o)}</button>`).join('')}</div>`;
+  } else ctl = `<input id="txt" value="${E(v && v.t || '')}" placeholder="Type the answer">`;
+  const docs = (q.docs || []).map(id => `<a href="#documents/${E(id)}">${E(id)}</a>`).join(', ');
+  return `<div class="card" id="qcard"><div class="row small mut"><span>${E(deptName(q.dept))} · Question ${i + 1} of ${n}</span><span class="sp"></span>${docs ? `<span>Changes: ${docs}</span>` : ''}</div>
+    <div class="q">${E(q.text)}</div>${q.books_say ? `<div class="books"><b>The books say</b>${E(q.books_say)}</div>` : ''}${q.help ? `<p class="small mut">${E(q.help)}</p>` : ''}
+    ${ro ? '<p class="res bad">This question is for ' + E(deptName(q.dept)) + '. You can read it but not answer it.</p>' : ''}${ctl}
+    <div class="row noprint" style="margin-top:14px"><button class="btn ghost" id="back"${i ? '' : ' disabled'}>Back</button><span class="sp"></span>
+    <button class="btn ghost" id="skip">Skip</button><button class="btn" id="save"${ro ? ' disabled' : ''}>${a ? 'Save change' : 'Save'} &amp; next</button></div>
+    <div id="out">${a ? resultLine(q, a) : ''}</div></div>`;
+}
+function resultLine(q, a) {
+  const st = a.st, note = a.sn || '';
+  if (st === 'applied') return `<div class="res ok">Written into the documents: ${linkDocs(note)}</div>`;
+  if (st === 'project') return `<div class="res ok">Project drafted for management – <a href="#changes">open it in Changes</a>.</div>`;
+  if (st === 'failed') return `<div class="res bad">${E(note)}</div>`;
+  if (q.type === 'value') return `<div class="res ok">Saved by ${E(a.by || '')} · ${when(a.at)}. Live in ${E(String(docsUsing(q).length))} document(s).</div>`;
+  return `<div class="res ok">Saved by ${E(a.by || '')} · ${when(a.at)}.</div>`;
+}
+const linkDocs = s => E(s).replace(/\b([A-Z]{2,4}-\d{2,3})\b/g, '<a href="#documents/$1">$1</a>');
+const docsUsing = q => { const ps = (q.fields || []).map(f => f.param); return S.docs.filter(d => (d.p || []).some(p => ps.includes(p))).map(d => d.id); };
+function wireQuestion(q, i, n) {
+  let pick = (S.ans[q.id] || {}).value || {};
+  const card = $('#qcard');
+  card.querySelectorAll('.opt[data-s]').forEach(b => b.onclick = () => {
+    card.querySelectorAll('.opt[data-s]').forEach(x => x.classList.toggle('sel', x === b)); pick = { s: b.dataset.s, how: $('#howt') ? $('#howt').value : '' };
+    $('#how').style.display = ['diff', 'partly', 'no'].includes(pick.s) ? 'block' : 'none';
+    $('#howl').textContent = pick.s === 'diff' ? 'How is it done today?' : 'Anything management should know? (optional)';
+    if (pick.s === 'diff') $('#howt').focus();
+  });
+  const na = card.querySelector('.btn.link[data-s="na"]'); if (na) na.onclick = () => { pick = { s: 'na' }; save(q, pick, i, n); };
+  const om = card.querySelector('.opts[data-multi]');
+  card.querySelectorAll('.opt[data-c]').forEach(b => b.onclick = () => {
+    if (om.dataset.multi === '1') b.classList.toggle('sel'); else card.querySelectorAll('.opt[data-c]').forEach(x => x.classList.toggle('sel', x === b));
+    const sel = [...card.querySelectorAll('.opt[data-c].sel')].map(x => x.dataset.c); pick = { c: om.dataset.multi === '1' ? sel : sel[0] };
+  });
+  $('#back').onclick = () => { S.qi[S.dept] = Math.max(0, i - 1); route(); };
+  $('#skip').onclick = () => { S.qi[S.dept] = i + 1; route(); };
+  $('#save').onclick = () => {
+    if (q.type === 'practice') { if (!pick.s) return toast('Choose one answer first'); pick.how = $('#howt').value.trim(); if (pick.s === 'diff' && pick.how.length < 5) return toast('Please say how it is done today'); }
+    else if (q.type === 'value') { pick = {}; for (const f of q.fields) { const el = $('#f_' + f.param); pick[f.param] = f.kind === 'number' ? Number(el.value) : el.value; if (f.kind === 'number' && (el.value === '' || isNaN(pick[f.param]))) return toast('Please fill ' + f.label); if (f.max != null && pick[f.param] > f.max) return toast(f.label + ': at most ' + f.max); } }
+    else if (q.type === 'choice') { if (pick.c === undefined || (Array.isArray(pick.c) && !pick.c.length)) return toast('Choose an answer'); }
+    else { pick = { t: $('#txt').value.trim() }; if (!pick.t) return toast('Type the answer'); }
+    save(q, pick, i, n);
+  };
+}
+async function save(q, value, i, n) {
+  const btn = $('#save'); btn.disabled = true; btn.innerHTML = '<span class="spin"></span>Saving';
+  try {
+    const r = await rpc('gq_answer', { p_k: S.k, p_qid: q.id, p_value: value });
+    Object.assign(S.ans, r); S.pv = paramValues();
+    for (const id of docsUsing(q)) delete S.docCache[id];
+    if (q.type === 'practice' && ['diff', 'partly', 'no'].includes(value.s)) {
+      const out = $('#out');
+      out.innerHTML = `<div class="res wait"><span class="spin"></span>${value.s === 'diff' ? 'Writing your answer into ' + E((q.docs || []).join(', ') || 'the documents') : 'Drafting a project for management'}… this takes about 20 seconds.</div>`;
+      btn.innerHTML = 'Working…';
+      try {
+        const j = await fn({ action: 'answer', qid: q.id });
+        if (j.applied) { S.ans[q.id].st = 'applied'; S.ans[q.id].sn = j.applied.join(' · '); for (const id of q.docs || []) { delete S.docCache[id]; if (S.dmap[id]) S.dmap[id].v++; } }
+        if (j.project) { S.ans[q.id].st = 'project'; S.ans[q.id].sn = String(j.project); S.projects.unshift({ id: j.project, qid: q.id, title: q.text, status: 'Draft', at: new Date().toISOString() }); }
+        out.innerHTML = resultLine(q, S.ans[q.id]);
+      } catch (e) { S.ans[q.id].st = 'failed'; S.ans[q.id].sn = e.message; out.innerHTML = resultLine(q, S.ans[q.id]); }
+      btn.disabled = false; btn.textContent = 'Next';
+      btn.onclick = () => { S.qi[S.dept] = i + 1; route(); };
+      return;
+    }
+    toast(q.type === 'value' ? `Saved – updated in ${docsUsing(q).length} document(s)` : 'Saved');
+    S.qi[S.dept] = i + 1; route();
+  } catch (e) { toast(e.message, 5000); btn.disabled = false; btn.textContent = 'Save & next'; }
+}
+function review(qs) {
+  $('#rev').innerHTML = `<div class="card"><h2 style="margin-top:0">Answers – ${E(deptName(S.dept))}</h2>${qs.filter(q => S.ans[q.id]).map((q, j) => `<div class="part"><div style="flex:1"><b>${E(q.text)}</b><div class="small mut">${E(answerText(q, S.ans[q.id]))}</div></div><button class="btn ghost sm" data-go="${qs.indexOf(q)}">Change</button></div>`).join('') || '<p class="mut">No answers yet.</p>'}</div>`;
+  $('#rev').querySelectorAll('[data-go]').forEach(b => b.onclick = () => { S.qi[S.dept] = +b.dataset.go; route(); });
+}
+
+/* ---------------- Documents ---------------- */
+function vDocuments() {
+  const q = (S.dq || '').toLowerCase(), dep = S.dd || '';
+  const L = S.docs.filter(d => (!dep || d.d === dep) && (!q || (d.id + ' ' + d.t).toLowerCase().includes(q)));
+  $('#main').innerHTML = `<h1>Documents</h1><p class="mut">Every policy, procedure and form, always the current text. Highlighted values come from department answers.</p>
+    <div class="row noprint"><input id="dq" placeholder="Search by title or ID" value="${E(S.dq || '')}" style="flex:2;min-width:200px"><select id="dd" style="flex:1;min-width:160px"><option value="">All departments</option>${(S.meta.depts || []).map(([k, l]) => `<option value="${k}"${k === dep ? ' selected' : ''}>${E(l)}</option>`).join('')}</select></div>
+    <div class="card list" style="padding:6px 14px">${L.slice(0, 400).map(d => `<a class="it" href="#documents/${E(d.id)}"><span class="id">${E(d.id)}</span><span style="flex:1">${E(d.t)}</span>${d.c ? '<span class="tag live">changed live</span>' : ''}${d.v > 1 ? `<span class="tag">v1.${d.v - 1}</span>` : ''}</a>`).join('') || '<div class="empty">Nothing matches.</div>'}</div>`;
+  const dq = $('#dq'); dq.oninput = () => { S.dq = dq.value; const p = dq.selectionStart; vDocuments(); const n = $('#dq'); n.focus(); n.setSelectionRange(p, p); };
+  $('#dd').onchange = e => { S.dd = e.target.value; vDocuments(); };
+}
+async function getDoc(id) {
+  const c = S.docCache[id]; if (c && c.v === (S.dmap[id] || {}).v) return c;
+  const d = await rpc('gq_doc', { p_k: S.k, p_id: id }); if (!d) throw new Error('Not found');
+  S.docCache[id] = d; if (S.dmap[id]) S.dmap[id].v = d.v; return d;
+}
+async function vDoc(id) {
+  $('#main').innerHTML = '<div class="loading">Loading ' + E(id) + '…</div>';
+  let d; try { d = await getDoc(id); } catch (e) { $('#main').innerHTML = `<div class="card empty">${E(e.message)}</div>`; return; }
+  const can = canDept(d.dept);
+  const hist = (d.history || []);
+  $('#main').innerHTML = `<div class="row noprint"><a href="#documents" class="btn ghost sm">← All documents</a><span class="sp"></span>
+      ${can ? '<button class="btn sm" id="chg">Change this document</button>' : ''}<button class="btn ghost sm" onclick="print()">Print / PDF</button></div>
+    <div id="chgbox"></div>${docHTML(d)}
+    ${hist.length ? `<div class="card hist noprint"><h2 style="margin-top:0">Versions</h2>${hist.map(h => `<div class="row"><span><b>v1.${h.v - 1}</b> · ${E(h.reason || '')} <span class="mut">– ${E(h.by || '')}, ${when(h.at)}</span></span><span class="sp"></span>${can && h.v !== d.v ? `<button class="btn link" data-undo="${h.v}">Restore this version</button>` : (h.v === d.v ? '<span class="tag ok">current</span>' : '')}</div>`).join('')}</div>` : ''}`;
+  const c = $('#chg'); if (c) c.onclick = () => changeBox(d);
+  $('#main').querySelectorAll('[data-undo]').forEach(b => b.onclick = async () => {
+    if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Press again to restore'; return; }
+    try { await rpc('gq_revert', { p_k: S.k, p_doc: id, p_version: +b.dataset.undo }); delete S.docCache[id]; S.dmap[id].v++; toast('Version restored'); vDoc(id); } catch (e) { toast(e.message, 5000); }
+  });
+}
+function changeBox(d) {
+  $('#chgbox').innerHTML = `<div class="card noprint"><b>What should change in ${E(d.id)}?</b><p class="small mut">Describe it in plain words, for example “Leave requests are approved in the HRMS by the reporting manager within 2 working days.” The change is written in straight away; every earlier version stays and can be restored.</p>
+    <textarea id="chgt"></textarea><div class="row" style="margin-top:8px"><span class="sp"></span><button class="btn ghost" id="chgc">Cancel</button><button class="btn" id="chgs">Write it in</button></div><div id="chgo"></div></div>`;
+  $('#chgt').focus(); $('#chgc').onclick = () => $('#chgbox').innerHTML = '';
+  $('#chgs').onclick = async () => {
+    const t = $('#chgt').value.trim(); if (t.length < 8) return toast('Please describe the change');
+    const b = $('#chgs'); b.disabled = true; $('#chgo').innerHTML = '<div class="res wait"><span class="spin"></span>Writing the change into the document… about 20 seconds.</div>';
+    try { const j = await fn({ action: 'change', doc: d.id, request: t }); delete S.docCache[d.id]; S.dmap[d.id].v = j.v; S.dmap[d.id].c = true; toast('Done – ' + j.summary, 5000); vDoc(d.id); }
+    catch (e) { $('#chgo').innerHTML = `<div class="res bad">${E(e.message)}</div>`; b.disabled = false; }
+  };
+}
+
+/* ---------------- Books ---------------- */
+function vBooks() {
+  const B = S.meta.books || {}, order = S.meta.book_order || Object.keys(B);
+  $('#main').innerHTML = `<h1>Books</h1><p class="mut">The web books always show the current text, including today's answers. The PDF edition on Drive is rebuilt every day.</p>
+    ${order.filter(k => B[k]).map(k => { const b = B[k]; const n = b.parts.reduce((s, p) => s + p.docs.length, 0); return `<div class="card bookhead"><div style="flex:1"><a href="#books/${k}"><b style="font-size:17px">${E(b.title)}</b></a><div class="small mut">${E(b.edn)} · ${n} documents</div></div><a class="btn sm" href="#books/${k}">Read</a>${b.pdf ? `<a class="btn ghost sm" href="${E(b.pdf)}" target="_blank" rel="noopener">PDF edition</a>` : ''}</div>`; }).join('')}
+    ${S.meta.pack_pdf ? `<p class="small"><a href="${E(S.meta.pack_pdf)}" target="_blank" rel="noopener">Adoption pack (PDF)</a></p>` : ''}`;
+}
+async function vBook(k, part) {
+  const b = (S.meta.books || {})[k]; if (!b) return vBooks();
+  if (part === undefined) {
+    $('#main').innerHTML = `<div class="row noprint"><a href="#books" class="btn ghost sm">← Books</a></div><h1>${E(b.title)}</h1><p class="mut">${E(b.edn)}</p>
+      <div class="card">${b.parts.map((p, i) => `<div class="part"><div style="flex:1"><b>Part ${E(p.n)} – ${E(p.title)}</b><div class="small mut">${p.docs.length} documents</div></div><a class="btn sm" href="#books/${k}/${i}">Read</a></div>`).join('')}</div>`;
+    return;
+  }
+  const p = b.parts[+part]; if (!p) return vBook(k);
+  $('#main').innerHTML = `<div class="row noprint"><a href="#books/${k}" class="btn ghost sm">← ${E(b.title)}</a><span class="sp"></span><button class="btn ghost sm" id="pr" disabled>Print / save as PDF</button></div>
+    <h1>Part ${E(p.n)} – ${E(p.title)}</h1><p class="mut small">${E(p.desc || '')}</p><div id="bk"></div><div class="loading" id="bkl">Loading…</div>`;
+  const ids = p.docs;
+  for (let i = 0; i < ids.length; i += 20) {
+    const need = ids.slice(i, i + 20).filter(id => !(S.docCache[id] && S.docCache[id].v === (S.dmap[id] || {}).v));
+    if (need.length) { try { const got = await rpc('gq_book', { p_k: S.k, p_ids: need }); for (const [id, d] of Object.entries(got)) S.docCache[id] = { id, ...d, owner: (S.dmap[id] || {}).o, history: [] }; } catch (e) { toast(e.message); } }
+    if (!$('#bk')) return;
+    $('#bk').insertAdjacentHTML('beforeend', ids.slice(i, i + 20).map(id => S.docCache[id] ? docHTML(S.docCache[id]) : '').join(''));
+  }
+  const l = $('#bkl'); if (l) l.remove(); const pr = $('#pr'); if (pr) { pr.disabled = false; pr.onclick = () => print(); }
+}
+
+/* ---------------- Changes (one place for everything that changed) ---------------- */
+function vChanges() {
+  const live = S.docs.filter(d => d.v > 1).sort((a, b) => (b.u || '').localeCompare(a.u || ''));
+  const recent = Object.entries(S.ans).sort((a, b) => (b[1].at || '').localeCompare(a[1].at || '')).slice(0, 30);
+  const qmap = Object.fromEntries(S.qs.map(q => [q.id, q]));
+  $('#main').innerHTML = `<h1>Changes</h1><p class="mut">Everything that changed, in one place: documents rewritten from answers or requests, projects for management, and the latest answers.</p>
+    <div class="kpis"><div class="kpi"><b>${Object.keys(S.ans).length}</b><span class="mut small">answers</span></div><div class="kpi"><b>${live.length}</b><span class="mut small">documents changed live</span></div><div class="kpi"><b>${S.projects.length}</b><span class="mut small">projects</span></div></div>
+    <h2>Projects for management</h2><div class="card list" style="padding:6px 14px">${S.projects.map(p => `<a class="it" href="#" data-pj="${p.id}"><span style="flex:1">${E(p.title)}</span><span class="tag">${E(p.status)}</span><span class="mut small">${when(p.at)}</span></a>`).join('') || '<div class="empty">No projects yet. They are drafted when a department answers “Partly” or “Not done yet”.</div>'}</div>
+    <h2>Documents changed live</h2><div class="card list" style="padding:6px 14px">${live.map(d => `<a class="it" href="#documents/${E(d.id)}"><span class="id">${E(d.id)}</span><span style="flex:1">${E(d.t)}</span><span class="tag live">v1.${d.v - 1}</span><span class="mut small">${when(d.u)}</span></a>`).join('') || '<div class="empty">No document has been changed yet.</div>'}</div>
+    <h2>Latest answers</h2><div class="card list" style="padding:6px 14px">${recent.map(([id, a]) => { const q = qmap[id]; return q ? `<div class="it"><span style="flex:1"><b>${E(q.text)}</b><br><span class="small mut">${E(answerText(q, a))}</span></span><span class="tag">${E(deptName(q.dept))}</span><span class="mut small">${E(a.by || '')} · ${when(a.at)}</span></div>` : ''; }).join('') || '<div class="empty">No answers yet.</div>'}</div>`;
+  $('#main').querySelectorAll('[data-pj]').forEach(a => a.onclick = e => { e.preventDefault(); openProject(+a.dataset.pj); });
+}
+async function openProject(id) {
+  let p; try { p = await rpc('gq_project', { p_k: S.k, p_id: id }); } catch (e) { return toast(e.message); }
+  const b = p.body || {}, li = a => (a || []).map(x => `<li>${E(typeof x === 'string' ? x : `${x.step} — ${x.owner || ''} (${x.weeks || ''} weeks)`)}</li>`).join('');
+  const md = `# ${b.title || p.title}\n\nOwner: ${b.owner || ''} · Duration: ${b.duration_weeks || ''} weeks\n\n## Problem\n${b.problem || ''}\n\n## Objective\n${b.objective || ''}\n\n## Plan\n${(b.steps || []).map(s => `- ${s.step} — ${s.owner || ''} (${s.weeks || ''} weeks)`).join('\n')}\n\n## Deliverables\n${(b.deliverables || []).map(x => '- ' + x).join('\n')}\n\n## Effort and cost\n${b.effort_and_cost || ''}\n\n## KPIs\n${(b.kpis || []).map(x => '- ' + x).join('\n')}\n\n## Risks\n${(b.risks || []).map(x => '- ' + x).join('\n')}\n\n## Decision needed\n${b.decision_needed || ''}\n`;
+  const ov = document.createElement('div'); ov.className = 'overlay';
+  ov.innerHTML = `<div class="modal"><div class="row"><h1 style="flex:1">${E(b.title || p.title)}</h1><button class="btn ghost sm" id="x">Close</button></div>
+    <p class="small mut">${E(b.owner || '')} · ${E(String(b.duration_weeks || ''))} weeks · drafted ${when(p.at)} from ${p.doc ? `<a href="#documents/${E(p.doc)}">${E(p.doc)}</a>` : 'an answer'}</p>
+    <p><b>Problem.</b> ${E(b.problem || '')}</p><p><b>Objective.</b> ${E(b.objective || '')}</p><h2>Plan</h2><ol>${li(b.steps)}</ol>
+    <h2>Deliverables</h2><ul>${li(b.deliverables)}</ul><h2>Effort and cost</h2><p>${E(b.effort_and_cost || '')}</p><h2>KPIs</h2><ul>${li(b.kpis)}</ul><h2>Risks</h2><ul>${li(b.risks)}</ul><h2>Decision needed</h2><p>${E(b.decision_needed || '')}</p>
+    <div class="row" style="margin-top:12px"><select id="pst" style="max-width:240px">${['Draft', 'Proposed to management', 'Approved', 'In progress', 'Done', 'Dropped'].map(s => `<option${s === p.status ? ' selected' : ''}>${s}</option>`).join('')}</select><button class="btn sm" id="pss">Update status</button><span class="sp"></span><button class="btn ghost sm" id="pcp">Copy</button></div></div>`;
+  document.body.appendChild(ov);
+  const close = () => ov.remove(); $('#x', ov).onclick = close; ov.onclick = e => { if (e.target === ov) close(); };
+  $('#pcp', ov).onclick = async () => { try { await navigator.clipboard.writeText(md); toast('Copied'); } catch (e) { toast('Copy is blocked here'); } };
+  $('#pss', ov).onclick = async () => { try { const r = await rpc('gq_project_status', { p_k: S.k, p_id: id, p_status: $('#pst', ov).value }); const x = S.projects.find(q => q.id === id); if (x) x.status = r.status; toast('Status updated'); close(); route(true); } catch (e) { toast(e.message); } };
+}
+
+/* ---------------- People (admin) ---------------- */
+async function vAdmin() {
+  if (!S.me.admin) return vQuestions();
+  $('#main').innerHTML = '<div class="loading">Loading…</div>';
+  let ppl = []; try { ppl = await rpc('gq_admin', { p_k: S.k, p_action: 'people', p_data: {} }); } catch (e) { $('#main').innerHTML = `<div class="card empty">${E(e.message)}</div>`; return; }
+  const base = location.origin + location.pathname;
+  const prog = (S.meta.depts || []).map(([k, l]) => { const [a, n] = deptProgress(k); const x = S.qs.filter(q => q.dept === k && q.tier === 2 && S.ans[q.id]).length; return `<div class="part"><b style="flex:1">${E(l)}</b><span class="tag ${a === n ? 'ok' : ''}">${a}/${n}</span>${x ? `<span class="tag">+${x} more</span>` : ''}</div>`; }).join('');
+  $('#main').innerHTML = `<h1>People</h1><p class="mut">Give each person their own link. They answer only their department's questions and can change only their department's documents. Links work on phone and laptop; no password needed.</p>
+    <div class="card"><b>Add a person</b><div class="fields"><div><label class="f">Name</label><input id="pn" placeholder="Full name"></div><div><label class="f">Department</label><select id="pd"><option value="all">All departments</option>${(S.meta.depts || []).map(([k, l]) => `<option value="${k}">${E(l)}</option>`).join('')}</select></div></div>
+      <div class="row"><label class="small"><input type="checkbox" id="pa" style="width:auto"> Can manage people</label><span class="sp"></span><button class="btn" id="padd">Create link</button></div><div id="pout"></div></div>
+    <div class="card list" style="padding:6px 14px">${ppl.map(p => `<div class="it"><span style="flex:1"><b>${E(p.name)}</b> <span class="tag">${E(p.dept === 'all' ? 'All departments' : deptName(p.dept))}</span>${p.admin ? '<span class="tag ok">manager</span>' : ''}<br><span class="small mut">${p.seen ? 'Last opened ' + when(p.seen) : 'Not opened yet'}</span></span>
+      <button class="btn ghost sm" data-cp="${E(p.token)}">Copy link</button>${p.token === S.k ? '' : `<button class="btn link" data-rm="${E(p.token)}">Remove</button>`}</div>`).join('')}</div>
+    <h2>Progress by department</h2><div class="card">${prog}</div>`;
+  $('#padd').onclick = async () => {
+    const name = $('#pn').value.trim(); if (!name) return toast('Enter a name');
+    try { const r = await rpc('gq_admin', { p_k: S.k, p_action: 'add', p_data: { name, dept: $('#pd').value, admin: $('#pa').checked } }); const link = base + '?k=' + r.token;
+      $('#pout').innerHTML = `<div class="res ok">Link for ${E(name)}: <input value="${E(link)}" readonly onclick="this.select()" style="margin-top:6px"></div>`; try { await navigator.clipboard.writeText(link); toast('Link copied'); } catch (e) {} setTimeout(() => vAdmin(), 6000); } catch (e) { toast(e.message); }
+  };
+  $('#main').querySelectorAll('[data-cp]').forEach(b => b.onclick = async () => { try { await navigator.clipboard.writeText(base + '?k=' + b.dataset.cp); toast('Link copied'); } catch (e) { toast('Copy is blocked here – use the link shown when the person was added', 4000); } });
+  $('#main').querySelectorAll('[data-rm]').forEach(b => b.onclick = async () => { if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Press again to remove'; return; } try { await rpc('gq_admin', { p_k: S.k, p_action: 'remove', p_data: { token: b.dataset.rm } }); vAdmin(); } catch (e) { toast(e.message); } });
+}
+
+boot();

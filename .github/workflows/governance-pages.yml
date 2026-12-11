@@ -1,0 +1,30 @@
+name: governance-pages
+# Publishes the CRUX Policy tool (governance/) to GitHub Pages. It holds code only: all company content is served by Supabase to personal links.
+on:
+  push:
+    branches: [main]
+    paths: ["governance/**", ".github/workflows/governance-pages.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Stage the site
+        run: mkdir -p _site/governance && cp -r governance/. _site/governance/ && printf '<!doctype html><meta http-equiv="refresh" content="0; url=governance/">' > _site/index.html
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4
