@@ -97,13 +97,15 @@ async function boot() {
   if (k) { try { localStorage.setItem('crux_k', k); } catch (e) {} u.searchParams.delete('k'); history.replaceState(null, '', u.pathname + u.search + location.hash.replace(/&?k=[a-f0-9]+/, '')); }
   else { try { k = localStorage.getItem('crux_k'); } catch (e) {} }
   if (!k) return noLink();
+  try { if (localStorage.getItem('crux_k_last') !== k) { localStorage.removeItem('crux_boot'); localStorage.setItem('crux_k_last', k); } } catch (e) {}
   S.k = k;
-  try {
-    const b = await rpc('gq_boot', { p_k: k });
-    S.me = b.me; S.meta = b.meta || {}; S.qs = b.questions || []; S.ans = b.answers || {}; S.docs = b.docs || []; S.projects = b.projects || [];
-    S.dmap = Object.fromEntries(S.docs.map(d => [d.id, d])); S.pv = paramValues(); S.since = new Date().toISOString();
-    try { S.extra = JSON.parse(localStorage.getItem('crux_extra') || '{}'); } catch (e) {}
-  } catch (e) { return noLink(e.message); }
+  const apply = b => { S.me = b.me; S.meta = b.meta || {}; S.qs = b.questions || []; S.ans = b.answers || {}; S.docs = b.docs || []; S.projects = b.projects || [];
+    S.dmap = Object.fromEntries(S.docs.map(d => [d.id, d])); S.pv = paramValues(); };
+  try { S.extra = JSON.parse(localStorage.getItem('crux_extra') || '{}'); } catch (e) {}
+  let cached = null; try { cached = JSON.parse(localStorage.getItem('crux_boot') || 'null'); } catch (e) {}
+  const fresh = rpc('gq_boot', { p_k: k }).then(b => { S.since = new Date().toISOString(); try { localStorage.setItem('crux_boot', JSON.stringify(b)); } catch (e) {} return b; });
+  if (cached && cached.me) { apply(cached); fresh.then(b => { apply(b); route(true); }).catch(e => noLink(e.message)); }
+  else { try { apply(await fresh); } catch (e) { return noLink(e.message); } }
   $('#who').textContent = S.me.name + (S.me.dept !== 'all' ? ' · ' + deptName(S.me.dept) : '');
   const depts = (S.meta.depts || []).map(d => d[0]);
   S.dept = S.me.dept !== 'all' ? S.me.dept : (depts.find(d => { const [a, n] = deptProgress(d); return a < n; }) || depts[0]);
@@ -115,7 +117,7 @@ function noLink(msg) {
   $('#main').innerHTML = `<div class="card empty"><h1>Open your personal link</h1><p>This page opens from the personal link you were sent (it ends in <code>?k=…</code>).${msg ? '<br><br><span class="mut">' + E(msg) + '</span>' : ''}</p><p class="small mut">Ask the Business Excellence &amp; HR office for a link if you don't have one.</p></div>`;
 }
 async function poll() {
-  if (!S.k || document.hidden) return;
+  if (!S.k || document.hidden || !S.since) return;
   try {
     const p = await rpc('gq_poll', { p_k: S.k, p_since: S.since }); S.since = p.now;
     let ch = false;
