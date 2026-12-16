@@ -138,7 +138,7 @@ function tabs() {
   const t = [['questions', 'Questions'], ['documents', 'Documents'], ['books', 'Books'], ['changes', 'Changes']];
   if (canReq()) t.push(['requests', 'Requests']);
   if (S.me.admin) t.push(['admin', 'People']);
-  $('#tabs').innerHTML = t.map(([k, l]) => `<a href="#${k}" class="${S.view === k ? 'on' : ''}">${l}</a>`).join('');
+  $('#tabs').innerHTML = t.map(([k, l]) => `<a href="#${k}" class="${S.view === k ? 'on' : ''}">${l}</a>`).join('') + '<a href="training/" title="Interactive induction">Training ↗</a>';
 }
 function route(keep) {
   const h = location.hash.replace(/^#/, '') || 'questions', [v, a, b] = h.split('/');
@@ -369,7 +369,13 @@ async function vAdmin() {
       <div class="row"><label class="small"><input type="checkbox" id="pa" style="width:auto"> Can manage people</label><span class="sp"></span><button class="btn" id="padd">Create link</button></div><div id="pout"></div></div>
     <div class="card list" style="padding:6px 14px">${ppl.map(p => `<div class="it"><span style="flex:1"><b>${E(p.name)}</b> <span class="tag">${E(p.dept === 'all' ? 'All departments' : deptName(p.dept))}</span>${p.admin ? '<span class="tag ok">manager</span>' : ''}<br><span class="small mut">${p.seen ? 'Last opened ' + when(p.seen) : 'Not opened yet'}</span></span>
       <button class="btn ghost sm" data-cp="${E(p.token)}">Copy link</button>${p.token === S.k ? '' : `<button class="btn link" data-rm="${E(p.token)}">Remove</button>`}</div>`).join('')}</div>
-    <h2>Progress by department</h2><div class="card">${prog}</div>`;
+    <h2>Progress by department</h2><div class="card">${prog}</div>
+    <h2>Training – One Crux induction</h2><div class="card" id="trn"><span class="mut">Loading…</span></div>`;
+  rpc('gq_training_admin', { p_k: S.k }).then(t => { const el = $('#trn'); if (!el) return; const url = location.origin + location.pathname.replace(/[^/]*$/, '') + 'training/';
+    el.innerHTML = `<p>Share this link and code with every employee: <b>${E(url)}</b> · code <b style="letter-spacing:1px">${E(t.code)}</b> <button class="btn ghost sm" id="trcp">Copy invite</button></p>
+      <p class="small mut">${t.runs.length} completed</p>${t.runs.slice(0, 50).map(r => `<div class="part"><b style="flex:1">${E(r.name)}</b><span class="mut small">${E(r.branch || '')}</span><span class="tag">${r.score}/${r.total}</span><span class="mut small">${when(r.at)}</span></div>`).join('')}`;
+    $('#trcp').onclick = async () => { try { await navigator.clipboard.writeText(`Please complete the One Crux induction (about 15 minutes, works on your phone): ${url}\nTraining code: ${t.code}`); toast('Invite copied'); } catch (e) { toast('Copy is blocked here'); } };
+  }).catch(e => { const el = $('#trn'); if (el) el.innerHTML = `<span class="mut">${E(e.message)}</span>`; });
   $('#padd').onclick = async () => {
     const name = $('#pn').value.trim(); if (!name) return toast('Enter a name');
     try { const r = await rpc('gq_admin', { p_k: S.k, p_action: 'add', p_data: { name, dept: $('#pd').value, admin: $('#pa').checked } }); const link = base + '?k=' + r.token;
