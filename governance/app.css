@@ -61,3 +61,6 @@ textarea{min-height:84px;resize:vertical}input:focus,select:focus,textarea:focus
 .oc.sel{border-color:var(--brand2);background:#f3f6ff}.oc input{width:auto;margin-top:4px}.oc .row{gap:6px}
 .circ{border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:10px 0;background:#fcfcfe}.circ p{margin:6px 0}
 .tag.bad{background:var(--badbg);color:var(--bad)}
+.prog{border-color:var(--brand2)}.pbar{height:10px;border-radius:99px;background:#e8ecf4;overflow:hidden;margin:10px 0 8px}.pbar i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--brand2),#5b8def);transition:width .5s linear;background-size:200% 100%;animation:pshine 1.6s linear infinite}
+@keyframes pshine{from{background-position:200% 0}to{background-position:0 0}}
+.recv summary{cursor:pointer;list-style:none}.recv summary::-webkit-details-marker{display:none}.recv[open] summary .mut{display:none}

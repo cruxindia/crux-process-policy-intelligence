@@ -431,14 +431,20 @@ async function vRequest(id) {
   let r; try { r = await rpc('gq_request', { p_k: S.k, p_id: id }); } catch (e) { $('#main').innerHTML = `<div class="card empty">${E(e.message)}</div>`; return; }
   if (!r) { $('#main').innerHTML = '<div class="card empty">Request not found.</div>'; return; }
   const st = stepOf(r.status), a = r.analysis || {}, o = r.outputs || {}, ap = r.applied || {};
-  const busy = { Analysing: 'Checking every policy and process for this… about a minute.', Building: 'Drafting the materials… about a minute.', Applying: 'Applying the changes to the documents…' }[r.status];
+  const active = ['Analysing', 'Building', 'Applying'].includes(r.status);
+  const stale = active && (!r.job_at || Date.now() - new Date(r.job_at).getTime() > 180000);
+  const busy = active && !stale ? (r.progress || { pct: 2, to: 30, label: 'Starting…', eta_s: 10, at: r.updated_at }) : null;
   const sel = new Set(r.selected || []);
   let h = `<div class="row noprint"><a href="#requests" class="btn ghost sm">← All requests</a><span class="sp"></span>${r.status !== 'Closed' && r.status !== 'Done' ? '<button class="btn link" id="rclose">Close without action</button>' : ''}</div>
     <h1>${E(r.ref)} · ${E(r.title)}</h1><p class="small mut">${E(r.kind)} · ${r.dept === 'admin' ? 'Administration' : 'HR'}${r.raised_by ? ' · raised by ' + E(r.raised_by) : ''} · logged by ${E(r.by_name || '')}, ${when(r.at)}</p>
     <div class="steps">${STEPS.map((x, i) => `<div class="st${i < st ? ' done' : i === st ? ' on' : ''}"><i>${i < st ? '✓' : i + 1}</i><span>${x}</span></div>`).join('')}</div>
-    <div class="card"><b>Received</b><p style="white-space:pre-wrap;margin:6px 0 0">${E(r.details)}</p></div>`;
+    @@PROG@@<details class="card recv"${st === 0 && !busy ? ' open' : ''}><summary><b>Received</b> <span class="mut small">${E(r.details.slice(0, 140))}${r.details.length > 140 ? '…' : ''}</span></summary><p style="white-space:pre-wrap;margin:8px 0 0">${E(r.details)}</p></details>`;
   if (r.error) h += `<div class="res bad">${E(r.error)}</div>`;
-  if (busy) h += `<div class="res wait"><span class="spin"></span>${busy}</div>`;
+  let ph = '';
+  if (busy) ph += `<div class="card prog"><div class="row"><b style="flex:1" id="plab">${E(busy.label)}</b><span class="mut small" id="ptime"></span></div><div class="pbar"><i id="pfill" style="width:${busy.pct}%"></i></div>
+    <div class="small mut">It keeps running if you close this page. ${r.status === 'Analysing' ? 'Usually 20–40 seconds.' : r.status === 'Building' ? 'Usually 30–60 seconds.' : 'About 30–60 seconds per document.'}</div></div>`;
+  if (stale) ph += `<div class="res bad">This step stopped before finishing (the AI service was slow or busy). Nothing is lost – Resume carries on from where it stopped.</div><div class="row"><span class="sp"></span><button class="btn" id="rresume">Resume</button></div>`;
+  h = h.replace('@@PROG@@', ph);
   if (r.status === 'New' && !busy) h += `<div class="row"><span class="sp"></span><button class="btn" id="ran">Analyse now</button></div>`;
   if (a.summary) {
     h += `<div class="card"><div class="row"><b style="flex:1">Analysis</b>${a.urgency ? `<span class="tag ${a.urgency === 'High' ? 'bad' : ''}">${E(a.urgency)} urgency</span>` : ''}${a.category ? `<span class="tag">${E(a.category)}</span>` : ''}</div>
@@ -482,14 +488,15 @@ async function vRequest(id) {
   const run = async (action, label) => {
     $('#main').querySelectorAll('button').forEach(b => b.disabled = true);
     toast(label, 4000);
-    try { let j; do { j = await fn({ action, id }); } while (j.more); }
+    try { const j = await fn({ action, id }); if (j.busy) toast('Already running – showing progress'); }
     catch (e) { toast(e.message, 6000); }
     if (action === 'req_apply') { S.docCache = {}; try { const b = await rpc('gq_boot', { p_k: S.k }); S.docs = b.docs || S.docs; S.dmap = Object.fromEntries(S.docs.map(d => [d.id, d])); S.ans = b.answers || S.ans; S.projects = b.projects || S.projects; } catch (e) {} }
     if (location.hash === '#requests/' + id) vRequest(id);
   };
-  const b1 = $('#ran'); if (b1) b1.onclick = () => { run('req_analyse', 'Analysing…'); setTimeout(() => location.hash === '#requests/' + id && vRequest(id), 1500); };
-  const b2 = $('#rbuild'); if (b2) b2.onclick = async () => { await save(); if (!$('#main').querySelectorAll('[data-o]:checked').length) return toast('Choose at least one option'); run('req_build', 'Drafting the materials…'); setTimeout(() => location.hash === '#requests/' + id && vRequest(id), 1500); };
-  const b3 = $('#rapply'); if (b3) b3.onclick = () => { if (b3.dataset.sure !== '1') { b3.dataset.sure = '1'; b3.textContent = 'Press again to apply'; return; } run('req_apply', 'Applying…'); setTimeout(() => location.hash === '#requests/' + id && vRequest(id), 1500); };
+  const b1 = $('#ran'); if (b1) b1.onclick = () => run('req_analyse', 'Analysing…');
+  const br = $('#rresume'); if (br) br.onclick = () => run({ Analysing: 'req_analyse', Building: 'req_build', Applying: 'req_apply' }[r.status], 'Resuming…');
+  const b2 = $('#rbuild'); if (b2) b2.onclick = async () => { await save(); if (!$('#main').querySelectorAll('[data-o]:checked').length) return toast('Choose at least one option'); run('req_build', 'Drafting the materials…'); };
+  const b3 = $('#rapply'); if (b3) b3.onclick = () => { if (b3.dataset.sure !== '1') { b3.dataset.sure = '1'; b3.textContent = 'Press again to apply'; return; } run('req_apply', 'Applying…'); };
   const bc = $('#rclose'); if (bc) bc.onclick = async () => { if (bc.dataset.sure !== '1') { bc.dataset.sure = '1'; bc.textContent = 'Press again to close'; return; } await rpc('gq_request_save', { p_k: S.k, p_data: { id, status: 'Closed' } }); vRequest(id); };
   const copy = async t => { try { await navigator.clipboard.writeText(t); toast('Copied'); } catch (e) { toast('Copy is blocked here'); } };
   const ctext = c => `${c.title}\n\nTo: ${c.to}\nFrom: ${c.from_role}\nDate: ${o.date || ''}\nSubject: ${c.subject}\n\n${(c.body || []).join('\n\n')}\n\nEffective: ${c.effective || 'From the date of issue'}\n\n${c.from_role}\nCrux Risk Management Pvt. Ltd.`;
@@ -504,7 +511,16 @@ async function vRequest(id) {
     w.document.close(); setTimeout(() => w.print(), 300);
   });
   if (S.reqAuto === id && r.status === 'New') { S.reqAuto = null; b1 && b1.click(); }
-  else if (['Analysing', 'Building', 'Applying'].includes(r.status) && !S.reqWatch) { S.reqWatch = setTimeout(() => { S.reqWatch = null; if (location.hash === '#requests/' + id) vRequest(id); }, 5000); }
+  clearInterval(S.reqTick); clearTimeout(S.reqWatch);
+  if (busy) {
+    // smooth bar: moves from this step's start towards its end over the usual time, never past 95% of the step
+    const t0 = new Date(busy.at || r.updated_at).getTime(), a0 = new Date(r.updated_at).getTime();
+    const tick = () => { const el = $('#pfill'); if (!el) return clearInterval(S.reqTick);
+      const sec = Math.max(0, (Date.now() - t0) / 1000), span = (busy.to ?? 95) - busy.pct, f = 1 - Math.exp(-sec / Math.max(5, busy.eta_s || 30));
+      el.style.width = Math.min(99, busy.pct + span * 0.95 * f).toFixed(1) + '%'; $('#ptime').textContent = Math.round((Date.now() - a0) / 1000 + 0) + ' s'; };
+    tick(); S.reqTick = setInterval(tick, 500);
+    S.reqWatch = setTimeout(() => { if (location.hash === '#requests/' + id) vRequest(id); }, 3000);
+  }
 }
 
 boot();
