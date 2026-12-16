@@ -136,6 +136,7 @@ async function poll() {
 /* ---------------- navigation ---------------- */
 function tabs() {
   const t = [['questions', 'Questions'], ['documents', 'Documents'], ['books', 'Books'], ['changes', 'Changes']];
+  if (canReq()) t.push(['requests', 'Requests']);
   if (S.me.admin) t.push(['admin', 'People']);
   $('#tabs').innerHTML = t.map(([k, l]) => `<a href="#${k}" class="${S.view === k ? 'on' : ''}">${l}</a>`).join('');
 }
@@ -143,7 +144,7 @@ function route(keep) {
   const h = location.hash.replace(/^#/, '') || 'questions', [v, a, b] = h.split('/');
   S.view = v; tabs();
   const y = keep ? scrollY : 0;
-  const views = { questions: vQuestions, documents: () => a ? vDoc(a) : vDocuments(), books: () => a ? vBook(a, b) : vBooks(), changes: vChanges, admin: vAdmin };
+  const views = { questions: vQuestions, documents: () => a ? vDoc(a) : vDocuments(), books: () => a ? vBook(a, b) : vBooks(), changes: vChanges, admin: vAdmin, requests: () => a ? vRequest(+a) : vRequests() };
   (views[v] || vQuestions)();
   if (keep) scrollTo(0, y); else scrollTo(0, 0);
 }
@@ -376,6 +377,128 @@ async function vAdmin() {
   };
   $('#main').querySelectorAll('[data-cp]').forEach(b => b.onclick = async () => { try { await navigator.clipboard.writeText(base + '?k=' + b.dataset.cp); toast('Link copied'); } catch (e) { toast('Copy is blocked here – use the link shown when the person was added', 4000); } });
   $('#main').querySelectorAll('[data-rm]').forEach(b => b.onclick = async () => { if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Press again to remove'; return; } try { await rpc('gq_admin', { p_k: S.k, p_action: 'remove', p_data: { token: b.dataset.rm } }); vAdmin(); } catch (e) { toast(e.message); } });
+}
+
+/* ---------------- Requests (HR & Administration) ----------------
+   Log a request or complaint → AI checks every current process and suggests what is needed → you comment and choose →
+   it drafts every material (circular, emails, document changes, new documents, reply) → one click applies it everywhere. */
+const canReq = () => S.me && (S.me.admin || ['all', 'hr', 'admin'].includes(S.me.dept));
+const KINDS = ['Process change request', 'Complaint', 'Suggestion', 'Incident', 'Query'];
+const OPT_LABEL = { process_change: 'Change a process', new_process: 'New process / form', circular: 'Circular', email: 'Email notice', project: 'Project for management', no_change: 'No change – reply only' };
+const STEPS = ['Received', 'Analysed', 'Decided', 'Materials ready', 'Applied'];
+const stepOf = st => ({ 'New': 0, 'Analysing': 0, 'Ready to decide': 1, 'Building': 2, 'Ready to apply': 3, 'Applying': 3, 'Done': 4, 'Closed': 4 })[st] ?? 0;
+async function vRequests() {
+  if (!canReq()) return vQuestions();
+  $('#main').innerHTML = '<div class="loading">Loading…</div>';
+  let L = []; try { L = await rpc('gq_requests_list', { p_k: S.k }); } catch (e) { $('#main').innerHTML = `<div class="card empty">${E(e.message)}</div>`; return; }
+  const open = L.filter(r => !['Done', 'Closed'].includes(r.status));
+  $('#main').innerHTML = `<div class="row"><h1 style="flex:1">Requests</h1><button class="btn" id="rnew">+ New request</button></div>
+    <p class="mut">Log a process change request, a complaint or a suggestion. It is checked against every current policy and process, you choose what to do, and everything needed is drafted and applied for you.</p>
+    <div id="rform"></div>
+    <div class="kpis"><div class="kpi"><b>${open.length}</b><span class="mut small">open</span></div><div class="kpi"><b>${L.filter(r => r.status === 'Done').length}</b><span class="mut small">applied</span></div><div class="kpi"><b>${L.length}</b><span class="mut small">all</span></div></div>
+    <div class="card list" style="padding:6px 14px">${L.map(r => `<a class="it" href="#requests/${r.id}"><span class="id">${E(r.ref)}</span><span style="flex:1"><b>${E(r.title)}</b><br><span class="small mut">${E(r.kind)} · ${r.dept === 'admin' ? 'Administration' : 'HR'}${r.raised_by ? ' · from ' + E(r.raised_by) : ''}</span></span><span class="tag ${r.status === 'Done' ? 'ok' : r.status === 'Closed' ? '' : 'live'}">${E(r.status)}</span><span class="mut small">${when(r.at)}</span></a>`).join('') || '<div class="empty">No requests yet. Press “New request” to log the first one.</div>'}</div>`;
+  $('#rnew').onclick = () => reqForm();
+}
+function reqForm() {
+  let kind = KINDS[0], dept = S.me.dept === 'admin' ? 'admin' : 'hr';
+  $('#rform').innerHTML = `<div class="card"><b>New request</b>
+    <label class="f">What is it?</label><div class="opts" id="rk">${KINDS.map(k => `<button class="opt${k === kind ? ' sel' : ''}" data-k="${E(k)}">${E(k)}</button>`).join('')}</div>
+    <label class="f">For</label><div class="opts" id="rd"><button class="opt${dept === 'hr' ? ' sel' : ''}" data-d="hr">HR</button><button class="opt${dept === 'admin' ? ' sel' : ''}" data-d="admin">Administration</button></div>
+    <label class="f" for="rt">Short title</label><input id="rt" placeholder="e.g. Travel claims take over a month to reimburse">
+    <label class="f" for="rx">What was asked or reported?</label><textarea id="rx" placeholder="Write it as it was received – who is affected, what happens today, what they want."></textarea>
+    <label class="f" for="rb">Raised by (optional)</label><input id="rb" placeholder="e.g. Field staff, Pune branch (leave names out of complaints if they must stay confidential)">
+    <div class="row" style="margin-top:10px"><span class="sp"></span><button class="btn ghost" id="rc">Cancel</button><button class="btn" id="rs">Save &amp; analyse</button></div></div>`;
+  $('#rk').querySelectorAll('[data-k]').forEach(b => b.onclick = () => { kind = b.dataset.k; $('#rk').querySelectorAll('.opt').forEach(x => x.classList.toggle('sel', x === b)); });
+  $('#rd').querySelectorAll('[data-d]').forEach(b => b.onclick = () => { dept = b.dataset.d; $('#rd').querySelectorAll('.opt').forEach(x => x.classList.toggle('sel', x === b)); });
+  $('#rt').focus(); $('#rc').onclick = () => $('#rform').innerHTML = '';
+  $('#rs').onclick = async () => {
+    const title = $('#rt').value.trim(), details = $('#rx').value.trim();
+    if (title.length < 3) return toast('Add a short title'); if (details.length < 10) return toast('Describe what was asked or reported');
+    $('#rs').disabled = true;
+    try { const r = await rpc('gq_request_save', { p_k: S.k, p_data: { kind, dept, title, details, raised_by: $('#rb').value.trim() } }); location.hash = '#requests/' + r.id; S.reqAuto = r.id; }
+    catch (e) { toast(e.message, 5000); $('#rs').disabled = false; }
+  };
+}
+const docLinks = ids => (ids || []).map(id => `<a href="#documents/${E(id)}">${E(id)}</a>`).join(', ');
+async function vRequest(id) {
+  if (!canReq()) return vQuestions();
+  let r; try { r = await rpc('gq_request', { p_k: S.k, p_id: id }); } catch (e) { $('#main').innerHTML = `<div class="card empty">${E(e.message)}</div>`; return; }
+  if (!r) { $('#main').innerHTML = '<div class="card empty">Request not found.</div>'; return; }
+  const st = stepOf(r.status), a = r.analysis || {}, o = r.outputs || {}, ap = r.applied || {};
+  const busy = { Analysing: 'Checking every policy and process for this… about a minute.', Building: 'Drafting the materials… about a minute.', Applying: 'Applying the changes to the documents…' }[r.status];
+  const sel = new Set(r.selected || []);
+  let h = `<div class="row noprint"><a href="#requests" class="btn ghost sm">← All requests</a><span class="sp"></span>${r.status !== 'Closed' && r.status !== 'Done' ? '<button class="btn link" id="rclose">Close without action</button>' : ''}</div>
+    <h1>${E(r.ref)} · ${E(r.title)}</h1><p class="small mut">${E(r.kind)} · ${r.dept === 'admin' ? 'Administration' : 'HR'}${r.raised_by ? ' · raised by ' + E(r.raised_by) : ''} · logged by ${E(r.by_name || '')}, ${when(r.at)}</p>
+    <div class="steps">${STEPS.map((x, i) => `<div class="st${i < st ? ' done' : i === st ? ' on' : ''}"><i>${i < st ? '✓' : i + 1}</i><span>${x}</span></div>`).join('')}</div>
+    <div class="card"><b>Received</b><p style="white-space:pre-wrap;margin:6px 0 0">${E(r.details)}</p></div>`;
+  if (r.error) h += `<div class="res bad">${E(r.error)}</div>`;
+  if (busy) h += `<div class="res wait"><span class="spin"></span>${busy}</div>`;
+  if (r.status === 'New' && !busy) h += `<div class="row"><span class="sp"></span><button class="btn" id="ran">Analyse now</button></div>`;
+  if (a.summary) {
+    h += `<div class="card"><div class="row"><b style="flex:1">Analysis</b>${a.urgency ? `<span class="tag ${a.urgency === 'High' ? 'bad' : ''}">${E(a.urgency)} urgency</span>` : ''}${a.category ? `<span class="tag">${E(a.category)}</span>` : ''}</div>
+      <p>${E(a.summary)}</p>
+      ${(a.statutory || []).filter(Boolean).length ? `<div class="note"><b>Law and statutory routes:</b> ${E(a.statutory.join('; '))}</div>` : ''}
+      ${(a.current_position || []).length ? `<h3>What the documents say today</h3><ul>${a.current_position.map(c => `<li><a href="#documents/${E(c.doc)}">${E(c.doc)}</a> ${E((a.doc_titles || {})[c.doc] || '')} – ${E(c.says)}</li>`).join('')}</ul>` : ''}
+      ${(a.gaps || []).length ? `<h3>Gaps found</h3><ul>${a.gaps.map(g => `<li>${E(g)}</li>`).join('')}</ul>` : ''}
+      ${(a.open_questions || []).length ? `<h3>Open questions this can settle</h3><ul>${a.open_questions.map(q => `<li>${E(q.point || q.qid)} <span class="mut small">– ${E(q.how || '')}</span></li>`).join('')}</ul>` : ''}</div>`;
+    const lock = st >= 3 && r.status !== 'Ready to apply' || r.status === 'Applying' || st === 4;
+    h += `<div class="card"><b>What to do – choose one or more</b>${a.recommendation ? `<p class="small mut">Suggested: ${E(a.recommendation)}</p>` : ''}
+      <div class="optcards">${(a.options || []).map(x => `<label class="oc${sel.has(x.id) ? ' sel' : ''}"><input type="checkbox" data-o="${E(x.id)}"${sel.has(x.id) ? ' checked' : ''}${lock ? ' disabled' : ''}>
+        <div><div class="row"><b style="flex:1">${E(x.title)}</b>${x.recommended ? '<span class="tag ok">suggested</span>' : ''}<span class="tag">${E(OPT_LABEL[x.type] || x.type)}</span><span class="tag">${E(x.effort || '')} effort</span></div>
+        <div class="small">${E(x.what)}</div><div class="small mut">${E(x.why || '')}${(x.docs || []).length ? ' · ' + docLinks(x.docs) : ''}</div></div></label>`).join('')}</div>
+      <label class="f" for="rcm">Your comments and instructions (they are followed when drafting)</label><textarea id="rcm"${lock ? ' disabled' : ''} placeholder="e.g. Keep mileage proof. Pay every Friday. Issue in the name of the Finance Head.">${E(r.comment || '')}</textarea>
+      ${lock ? '' : `<div class="row" style="margin-top:10px"><span class="sp"></span><button class="btn" id="rbuild">${o.summary ? 'Redraft the materials' : 'Create the materials'}</button></div>`}</div>`;
+  }
+  if (o.summary) {
+    const mail = m => `mailto:?subject=${encodeURIComponent(m.subject || '')}&body=${encodeURIComponent(m.body || '')}`;
+    h += `<div class="card"><b>Materials</b><p>${E(o.summary)}</p>
+      ${(o.circulars || []).map((c, i) => `<div class="circ"><div class="row"><b style="flex:1">Circular – ${E(c.title)}</b><button class="btn ghost sm" data-cprint="${i}">Print / PDF</button><button class="btn ghost sm" data-ccopy="${i}">Copy</button></div>
+        <div class="small mut">To: ${E(c.to)} · From: ${E(c.from_role)} · ${E(c.effective || '')}</div><p><b>Subject: ${E(c.subject)}</b></p>${(c.body || []).map(p => `<p>${E(p)}</p>`).join('')}<div class="note">Draft – issue only after approval by the authorised role (GOV-002).</div></div>`).join('')}
+      ${(o.emails || []).map((m, i) => `<div class="circ"><div class="row"><b style="flex:1">Email – ${E(m.subject)}</b><a class="btn ghost sm" href="${E(mail(m))}">Open in email</a><button class="btn ghost sm" data-ecopy="${i}">Copy</button></div>
+        <div class="small mut">To: ${E(m.to)}${m.cc ? ' · Cc: ' + E(m.cc) : ''}</div><p style="white-space:pre-wrap">${E(m.body)}</p></div>`).join('')}
+      ${(o.doc_changes || []).length ? `<h3>Documents that will change</h3><ul>${o.doc_changes.map(c => `<li><a href="#documents/${E(c.doc)}">${E(c.doc)}</a> ${E(docTitle(c.doc))}<div class="small mut">${E(c.instruction)}</div></li>`).join('')}</ul>` : ''}
+      ${(o.new_docs || []).length ? `<h3>New documents that will be created</h3><ul>${o.new_docs.map(n => `<li><b>${E(n.title)}</b> <span class="tag">${E(n.prefix)} · ${E(n.layer || '')}</span><div class="small mut">${E(n.purpose || '')} Owner: ${E(n.owner || '')}</div></li>`).join('')}</ul>` : ''}
+      ${(o.answers || []).length ? `<h3>Open questions this settles</h3><ul>${o.answers.map(x => `<li>${E(x.point || x.qid)} → <b>${x.s === 'yes' ? 'Yes, this is what we do' : 'We do it differently: ' + E(x.how || '')}</b></li>`).join('')}</ul>` : ''}
+      ${o.project ? `<h3>Project for management</h3><p><b>${E(o.project.title || '')}</b> – ${E(o.project.objective || o.project.problem || '')}</p>` : ''}
+      ${o.reply && o.reply.body ? `<div class="circ"><div class="row"><b style="flex:1">Reply to the person who raised it</b><a class="btn ghost sm" href="${E(mail(o.reply))}">Open in email</a><button class="btn ghost sm" id="rrcopy">Copy</button></div><p style="white-space:pre-wrap">${E(o.reply.body)}</p></div>` : ''}
+      ${r.status === 'Ready to apply' || r.status === 'Applying' ? `<div class="row" style="margin-top:12px"><span class="small mut" style="flex:1">Applying writes the document changes and new documents in (every earlier version is kept), records the settled answers${o.project ? ' and adds the project to Changes' : ''}.</span><button class="btn" id="rapply">${r.status === 'Applying' ? 'Continue applying' : 'Apply everything'}</button></div>` : ''}</div>`;
+  }
+  if (r.status === 'Done') {
+    h += `<div class="card"><b>Applied ✓</b><ul>${(ap.docs || []).map(d => `<li><a href="#documents/${E(d.id)}">${E(d.id)}</a> now v1.${d.v - 1}: ${E(d.summary)}</li>`).join('')}
+      ${(ap.new_docs || []).map(d => `<li>New: <a href="#documents/${E(d.id)}">${E(d.id)}</a> ${E(d.title)}</li>`).join('')}
+      ${(ap.answers || []).length ? `<li>${ap.answers.length} open question(s) answered</li>` : ''}${ap.project ? '<li>Project added – <a href="#changes">see Changes</a></li>' : ''}</ul>
+      ${(ap.errors || []).length ? `<div class="res bad">Not done: ${E(ap.errors.join(' · '))}</div>` : ''}<p class="small mut">The web books show this now; the PDF and Word editions pick it up at the next daily update. Issue the circular and emails once approved.</p></div>`;
+  }
+  $('#main').innerHTML = h;
+  const save = async () => { const selected = [...$('#main').querySelectorAll('[data-o]:checked')].map(x => x.dataset.o); const comment = ($('#rcm') || {}).value || ''; return rpc('gq_request_save', { p_k: S.k, p_data: { id, selected, comment } }); };
+  $('#main').querySelectorAll('[data-o]').forEach(c => c.onchange = () => { c.closest('.oc').classList.toggle('sel', c.checked); save().catch(() => {}); });
+  const cm = $('#rcm'); if (cm && !cm.disabled) cm.onblur = () => save().catch(() => {});
+  const run = async (action, label) => {
+    $('#main').querySelectorAll('button').forEach(b => b.disabled = true);
+    toast(label, 4000);
+    try { let j; do { j = await fn({ action, id }); } while (j.more); }
+    catch (e) { toast(e.message, 6000); }
+    if (action === 'req_apply') { S.docCache = {}; try { const b = await rpc('gq_boot', { p_k: S.k }); S.docs = b.docs || S.docs; S.dmap = Object.fromEntries(S.docs.map(d => [d.id, d])); S.ans = b.answers || S.ans; S.projects = b.projects || S.projects; } catch (e) {} }
+    if (location.hash === '#requests/' + id) vRequest(id);
+  };
+  const b1 = $('#ran'); if (b1) b1.onclick = () => { run('req_analyse', 'Analysing…'); setTimeout(() => location.hash === '#requests/' + id && vRequest(id), 1500); };
+  const b2 = $('#rbuild'); if (b2) b2.onclick = async () => { await save(); if (!$('#main').querySelectorAll('[data-o]:checked').length) return toast('Choose at least one option'); run('req_build', 'Drafting the materials…'); setTimeout(() => location.hash === '#requests/' + id && vRequest(id), 1500); };
+  const b3 = $('#rapply'); if (b3) b3.onclick = () => { if (b3.dataset.sure !== '1') { b3.dataset.sure = '1'; b3.textContent = 'Press again to apply'; return; } run('req_apply', 'Applying…'); setTimeout(() => location.hash === '#requests/' + id && vRequest(id), 1500); };
+  const bc = $('#rclose'); if (bc) bc.onclick = async () => { if (bc.dataset.sure !== '1') { bc.dataset.sure = '1'; bc.textContent = 'Press again to close'; return; } await rpc('gq_request_save', { p_k: S.k, p_data: { id, status: 'Closed' } }); vRequest(id); };
+  const copy = async t => { try { await navigator.clipboard.writeText(t); toast('Copied'); } catch (e) { toast('Copy is blocked here'); } };
+  const ctext = c => `${c.title}\n\nTo: ${c.to}\nFrom: ${c.from_role}\nDate: ${o.date || ''}\nSubject: ${c.subject}\n\n${(c.body || []).join('\n\n')}\n\nEffective: ${c.effective || 'From the date of issue'}\n\n${c.from_role}\nCrux Risk Management Pvt. Ltd.`;
+  $('#main').querySelectorAll('[data-ccopy]').forEach(b => b.onclick = () => copy(ctext(o.circulars[+b.dataset.ccopy])));
+  $('#main').querySelectorAll('[data-ecopy]').forEach(b => b.onclick = () => { const m = o.emails[+b.dataset.ecopy]; copy(`To: ${m.to}\n${m.cc ? 'Cc: ' + m.cc + '\n' : ''}Subject: ${m.subject}\n\n${m.body}`); });
+  const rc = $('#rrcopy'); if (rc) rc.onclick = () => copy(`Subject: ${o.reply.subject}\n\n${o.reply.body}`);
+  $('#main').querySelectorAll('[data-cprint]').forEach(b => b.onclick = () => {
+    const c = o.circulars[+b.dataset.cprint], w = window.open('', '_blank'); if (!w) return toast('Allow pop-ups to print');
+    w.document.write(`<!doctype html><title>${E(c.title)}</title><style>body{font:15px/1.55 Georgia,serif;max-width:720px;margin:40px auto;color:#14213d}h1{font:700 20px Arial;margin:0}.lh{border-bottom:3px solid #1f3b73;padding-bottom:10px;margin-bottom:22px}.mut{color:#5b6478;font:13px Arial}.dr{border:1px dashed #b26a00;color:#7a4a00;padding:6px 10px;font:12px Arial;margin-bottom:18px}</style>
+      <div class="lh"><h1>CRUX Risk Management Pvt. Ltd.</h1><div class="mut">Office circular · ${E(r.ref)} · ${E(o.date || '')}</div></div><div class="dr">DRAFT – to be issued only after approval by the authorised role under GOV-002</div>
+      <p><b>To:</b> ${E(c.to)}<br><b>From:</b> ${E(c.from_role)}<br><b>Subject:</b> ${E(c.subject)}</p>${(c.body || []).map(p => `<p>${E(p)}</p>`).join('')}<p><b>Effective:</b> ${E(c.effective || 'From the date of issue')}</p><p style="margin-top:40px">${E(c.from_role)}<br>Crux Risk Management Pvt. Ltd.</p>`);
+    w.document.close(); setTimeout(() => w.print(), 300);
+  });
+  if (S.reqAuto === id && r.status === 'New') { S.reqAuto = null; b1 && b1.click(); }
+  else if (['Analysing', 'Building', 'Applying'].includes(r.status) && !S.reqWatch) { S.reqWatch = setTimeout(() => { S.reqWatch = null; if (location.hash === '#requests/' + id) vRequest(id); }, 5000); }
 }
 
 boot();
