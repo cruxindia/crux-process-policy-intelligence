@@ -102,3 +102,14 @@ label.ck{display:flex;gap:8px;align-items:flex-start;font-size:14px;margin:6px 0
 @media print{.lh img{height:36px}#sidepanel,#spshade{display:none}}
 .act{padding:10px 14px}.act textarea{min-height:44px;transition:min-height .2s}.act textarea:focus{min-height:96px}.act select{padding:6px 9px;font-size:13px}.act .row{gap:8px}
 .act > .row:first-of-type span.small{display:none}
+
+/* v5 requests: one-click answers and line-by-line change preview */
+.qa{border-top:1px solid var(--line);padding:10px 0}.qa:first-of-type{border-top:0}
+.opts.sm{grid-template-columns:repeat(auto-fit,minmax(130px,max-content));gap:6px}.opts.sm .opt{padding:7px 11px;font-size:13.5px;border-radius:8px}
+.opt.clr{color:var(--mut);border-style:dashed}.qa textarea{margin-top:6px;min-height:54px}
+.chgs{display:grid;gap:10px;margin:8px 0}.chg{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:#fff}.chg.off{opacity:.55;background:#fafafa}
+.chg .inc{display:flex;gap:8px;align-items:center;font-weight:600}.chg .inc input{width:auto;margin:0}
+.dlist{margin-top:8px;border-left:3px solid var(--line);padding-left:10px}.dh{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--mut);margin:8px 0 2px}
+.dl{font-size:14px;line-height:1.5;padding:3px 0}.dl del,.chgs+* del,p del{background:#fde8e8;color:#9b1c1c;text-decoration:line-through}.dl ins,p ins{background:#e3f6e8;color:#14532d;text-decoration:none}
+.dl.add{border-left:3px solid #22a35a;padding-left:6px;margin-left:-13px}.dl.rem{border-left:3px solid #d64545;padding-left:6px;margin-left:-13px}
+.chg details{margin-top:6px}.chg .doc.compact{max-height:360px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin-top:6px}

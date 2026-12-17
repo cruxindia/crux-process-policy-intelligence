@@ -431,6 +431,85 @@ function reqForm() {
     catch (e) { toast(e.message, 5000); $('#rs').disabled = false; }
   };
 }
+/* ---- v5 helpers: answering open questions, previewing document changes line by line ---- */
+const QA_LABEL = { yes: 'Yes, this is what we do', diff: 'We do it differently', partly: 'Partly in place', no: 'Not done yet' };
+function qaCard(r, a, lock) {
+  const qa = r.qa || {};
+  return `<div class="card"><b>Open questions this can settle</b><p class="small mut">Answer them here in one click – only what you choose is recorded (nothing is guessed). Leave a question alone if it is not related.</p>
+    ${a.open_questions.map(q => { const v = qa[q.qid] || {}; return `<div class="qa" data-q="${E(q.qid)}"><div><b>${E(q.point || q.qid)}</b></div><div class="small mut">${E(q.how || '')}</div>
+      <div class="opts sm">${Object.entries(QA_LABEL).map(([k, l]) => `<button class="opt${v.s === k ? ' sel' : ''}" data-s="${k}"${lock ? ' disabled' : ''}>${E(l)}</button>`).join('')}${v.s ? `<button class="opt clr" data-s=""${lock ? ' disabled' : ''}>Clear</button>` : ''}</div>
+      <textarea class="qah" placeholder="${v.s === 'diff' ? 'How is it done today?' : 'Note (optional)'}" style="display:${['diff', 'partly', 'no'].includes(v.s) ? 'block' : 'none'}"${lock ? ' disabled' : ''}>${E(v.how || (v.s === 'diff' ? q.how || '' : ''))}</textarea></div>`; }).join('')}</div>`;
+}
+function wireQa(r, id) {
+  const pts = Object.fromEntries(((r.analysis || {}).open_questions || []).map(q => [q.qid, q]));
+  $('#main').querySelectorAll('.qa').forEach(box => {
+    const qid = box.dataset.q, ta = box.querySelector('.qah');
+    const save = async (s, how) => { r.qa = r.qa || {}; if (s) r.qa[qid] = { s, how, point: (pts[qid] || {}).point || '' }; else delete r.qa[qid];
+      try { await rpc('gq_request_save', { p_k: S.k, p_data: { id, qa: { [qid]: s ? r.qa[qid] : { s: '' } } } }); toast(s ? 'Answer kept – recorded when you apply' : 'Cleared'); } catch (e) { toast(e.message, 5000); } };
+    box.querySelectorAll('[data-s]').forEach(b => b.onclick = async () => {
+      const s = b.dataset.s; box.querySelectorAll('[data-s]').forEach(x => x.classList.toggle('sel', x === b && !!s));
+      ta.style.display = ['diff', 'partly', 'no'].includes(s) ? 'block' : 'none';
+      if (s === 'diff' && !ta.value) ta.value = (pts[qid] || {}).how || '';
+      ta.placeholder = s === 'diff' ? 'How is it done today?' : 'Note (optional)';
+      await save(s, ['diff', 'partly', 'no'].includes(s) ? ta.value.trim() : '');
+      if (location.hash === '#requests/' + id && ($('#main').querySelector('.chgs') || !s)) vRequest(id);
+    });
+    if (ta) ta.onblur = () => { const cur = (r.qa || {})[qid]; if (cur && cur.how !== ta.value.trim()) save(cur.s, ta.value.trim()); };
+  });
+}
+// word-level diff of one line: unchanged words plain, removed struck through, added highlighted
+function wdiff(a, b) {
+  const A = String(a).split(/(\s+)/), B = String(b).split(/(\s+)/);
+  if (A.length * B.length > 90000) return `<del>${E(a)}</del> <ins>${E(b)}</ins>`;
+  const L = Array.from({ length: A.length + 1 }, () => new Uint16Array(B.length + 1));
+  for (let i = A.length - 1; i >= 0; i--) for (let j = B.length - 1; j >= 0; j--) L[i][j] = A[i] === B[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  let i = 0, j = 0, out = '';
+  while (i < A.length && j < B.length) {
+    if (A[i] === B[j]) { out += E(A[i]); i++; j++; }
+    else if (L[i + 1][j] >= L[i][j + 1]) { out += `<del>${E(A[i])}</del>`; i++; } else { out += `<ins>${E(B[j])}</ins>`; j++; }
+  }
+  while (i < A.length) out += `<del>${E(A[i++])}</del>`; while (j < B.length) out += `<ins>${E(B[j++])}</ins>`;
+  const kept = L[0][0], words = Math.max(A.length, B.length);
+  if (kept < words * 0.7) return `<del>${E(a)}</del><br><ins>${E(b)}</ins>`;   // mostly rewritten: before, then after
+  return out.replace(/<\/del><del>/g, '').replace(/<\/ins><ins>/g, '');
+}
+const trimCells = t => String(t ?? '').replace(/(\s*\|\s*)+$/, '');
+const chgFailed = o => [...(o.doc_changes || []), ...(o.new_docs || [])].some(x => x.state === 'failed' || x.state === 'pending');
+function chgCards(r, o) {
+  const items = [...(o.doc_changes || []), ...(o.new_docs || [])];
+  if (items.length && !items.some(x => x.state)) return `<h3>Changes that were requested</h3><ul class="small">${(o.doc_changes || []).map(c => `<li><a href="#documents/${E(c.doc)}" class="ref rd" data-doc="${E(c.doc)}">${E(c.doc)}</a> – ${E(c.instruction)}</li>`).join('')}${(o.new_docs || []).map(n => `<li>New document: ${E(n.title)}</li>`).join('')}</ul><p class="small mut">Drafted before line-by-line previews existed – see “Applied” below for what was actually written.</p>`;
+  const skip = new Set(r.skip || []), lock = !['Ready to apply'].includes(r.status);
+  const chg = (o.doc_changes || []).map(c => {
+    const key = 'chg:' + c.doc, on = !skip.has(key) && c.state === 'ok';
+    const head = `<div class="row"><label class="inc">${c.state === 'ok' ? `<input type="checkbox" data-skip="${E(key)}"${on ? ' checked' : ''}${lock ? ' disabled' : ''}>` : ''}<a href="#documents/${E(c.doc)}" class="ref rd" data-doc="${E(c.doc)}">${E(c.doc)}</a> <span>${E(c.title || docTitle(c.doc))}</span></label><span class="sp"></span>${c.state === 'ok' ? `<span class="tag">${c.diff.length} line${c.diff.length > 1 ? 's' : ''}</span>` : c.state === 'none' ? '<span class="tag">no change needed</span>' : c.state === 'failed' ? '<span class="tag bad">not drafted</span>' : '<span class="tag">waiting</span>'}</div>`;
+    let body = `<div class="small mut">${E(c.summary || c.instruction)}</div>`;
+    if (c.warn) body += `<div class="res bad small">${E(c.warn)}</div>`;
+    if (c.state === 'failed') body += `<div class="res bad small">${E(c.error || 'Could not draft')}</div>`;
+    if (c.state === 'ok') {
+      let lastH = '';
+      body += `<div class="dlist">${c.diff.map(d => { const hh = d.h !== lastH ? `<div class="dh">${E(d.h)}</div>` : ''; lastH = d.h;
+        const bf = trimCells(d.before), af = trimCells(d.after);
+        return hh + `<div class="dl ${d.before === null ? 'add' : d.after === null ? 'rem' : 'mod'}">${d.before === null ? `<ins>${E(af)}</ins>` : d.after === null ? `<del>${E(bf)}</del>` : wdiff(bf, af)}</div>`; }).join('')}</div>`;
+      if ((c.refused || []).length) body += `<details class="small mut"><summary>${c.refused.length} suggested edit(s) were blocked by the safety checks</summary><ul>${c.refused.map(x => `<li>${E(x)}</li>`).join('')}</ul></details>`;
+    }
+    return `<div class="chg${on ? '' : ' off'}">${head}${body}</div>`;
+  }).join('');
+  const nd = (o.new_docs || []).map((n, i) => {
+    const key = 'new:' + n.title, on = !skip.has(key) && n.state === 'ok';
+    return `<div class="chg${on ? '' : ' off'}"><div class="row"><label class="inc">${n.state === 'ok' ? `<input type="checkbox" data-skip="${E(key)}"${on ? ' checked' : ''}${lock ? ' disabled' : ''}>` : ''}<b>New: ${E(n.title)}</b></label><span class="sp"></span><span class="tag">${E(n.prefix)} · ${E(n.layer || '')}</span>${n.state === 'failed' ? '<span class="tag bad">not drafted</span>' : ''}</div>
+      <div class="small mut">${E(n.purpose || '')} Owner: ${E(n.owner || '')}. The ID is given when it is created.</div>${n.state === 'failed' ? `<div class="res bad small">${E(n.error || '')}</div>` : ''}
+      ${n.state === 'ok' ? `<details><summary class="small">Read the draft (${(n.sections || []).length} sections)</summary><div class="doc compact">${(n.sections || []).map(sc => `<h3>${E(sc.h)}</h3>${(sc.blocks || []).map(b => b.p ? `<p>${E(b.p)}</p>` : b.note ? `<div class="note">${E(b.note)}</div>` : b.h2 ? `<h4>${E(b.h2)}</h4>` : b.b ? `<ul>${b.b.map(x => `<li>${E(x)}</li>`).join('')}</ul>` : b.n ? `<ol>${b.n.map(x => `<li>${E(x)}</li>`).join('')}</ol>` : b.t ? `<table class="t"><tr>${(b.t.cols || []).map(x => `<th>${E(x)}</th>`).join('')}</tr>${(b.t.rows || []).map(rw => `<tr>${rw.map(x => `<td>${E(x)}</td>`).join('')}</tr>`).join('')}</table>` : '').join('')}`).join('')}</div></details>` : ''}</div>`;
+  }).join('');
+  if (!chg && !nd) return '';
+  return `<h3>Document changes – exactly what will be written</h3><p class="small mut">Only the lines shown change; everything else stays word for word. <del>Struck through</del> is removed, <ins>highlighted</ins> is added. Untick a document to leave it out.</p><div class="chgs">${chg}${nd}</div>`;
+}
+function wireChg(r, id) {
+  $('#main').querySelectorAll('[data-skip]').forEach(c => c.onchange = async () => {
+    const sk = new Set(r.skip || []); c.checked ? sk.delete(c.dataset.skip) : sk.add(c.dataset.skip); r.skip = [...sk];
+    c.closest('.chg').classList.toggle('off', !c.checked);
+    try { await rpc('gq_request_save', { p_k: S.k, p_data: { id, skip: r.skip } }); } catch (e) { toast(e.message, 5000); }
+  });
+}
 const docLinks = ids => (ids || []).map(id => `<a href="#documents/${E(id)}">${E(id)}</a>`).join(', ');
 async function vRequest(id) {
   if (!canReq()) return vQuestions();
@@ -448,7 +527,7 @@ async function vRequest(id) {
   if (r.error) h += `<div class="res bad">${E(r.error)}</div>`;
   let ph = '';
   if (busy) ph += `<div class="card prog"><div class="row"><b style="flex:1" id="plab">${E(busy.label)}</b><span class="mut small" id="ptime"></span></div><div class="pbar"><i id="pfill" style="width:${busy.pct}%"></i></div>
-    <div class="small mut">It keeps running if you close this page. ${r.status === 'Analysing' ? 'Usually 20–40 seconds.' : r.status === 'Building' ? 'Usually 30–60 seconds.' : 'About 30–60 seconds per document.'}</div></div>`;
+    <div class="small mut">It keeps running if you close this page. ${r.status === 'Analysing' ? 'Usually 20–40 seconds.' : r.status === 'Building' ? 'About 30 seconds for the materials, then about 20 seconds per document.' : 'About 30–60 seconds per document.'}</div></div>`;
   if (stale) ph += `<div class="res bad">This step stopped before finishing (the AI service was slow or busy). Nothing is lost – Resume carries on from where it stopped.</div><div class="row"><span class="sp"></span><button class="btn" id="rresume">Resume</button></div>`;
   h = h.replace('@@PROG@@', ph);
   if (r.status === 'New' && !busy) h += `<div class="row"><span class="sp"></span><button class="btn" id="ran">Analyse now</button></div>`;
@@ -458,7 +537,8 @@ async function vRequest(id) {
       ${(a.statutory || []).filter(Boolean).length ? `<div class="note"><b>Law and statutory routes:</b> ${E(a.statutory.join('; '))}</div>` : ''}
       ${(a.current_position || []).length ? `<h3>What the documents say today</h3><ul>${a.current_position.map(c => `<li><a href="#documents/${E(c.doc)}">${E(c.doc)}</a> ${E((a.doc_titles || {})[c.doc] || '')} – ${E(c.says)}</li>`).join('')}</ul>` : ''}
       ${(a.gaps || []).length ? `<h3>Gaps found</h3><ul>${a.gaps.map(g => `<li>${E(g)}</li>`).join('')}</ul>` : ''}
-      ${(a.open_questions || []).length ? `<h3>Open questions this can settle</h3><ul>${a.open_questions.map(q => `<li>${E(q.point || q.qid)} <span class="mut small">– ${E(q.how || '')}</span></li>`).join('')}</ul>` : ''}</div>`;
+      ${(a.related || []).length ? `<h3>Earlier requests on the same subject</h3><ul>${a.related.map(x => `<li><b>${E(x.ref)}</b> – ${E(x.relation || '')}: ${E(x.note || '')}</li>`).join('')}</ul><p class="small mut">Their changes are already in the documents; this request is drafted on top of them and replaces them only where it says something different.</p>` : ''}</div>`;
+    if ((a.open_questions || []).length) h += qaCard(r, a, st === 4 || r.status === 'Applying');
     const lock = st >= 3 && r.status !== 'Ready to apply' || r.status === 'Applying' || st === 4;
     h += `<div class="card"><b>What to do – choose one or more</b>${a.recommendation ? `<p class="small mut">Suggested: ${E(a.recommendation)}</p>` : ''}
       <div class="optcards">${(a.options || []).map(x => `<label class="oc${sel.has(x.id) ? ' sel' : ''}"><input type="checkbox" data-o="${E(x.id)}"${sel.has(x.id) ? ' checked' : ''}${lock ? ' disabled' : ''}>
@@ -474,27 +554,27 @@ async function vRequest(id) {
         <div class="small mut">To: ${E(c.to)} · From: ${E(c.from_role)} · ${E(c.effective || '')}</div><p><b>Subject: ${E(c.subject)}</b></p>${(c.body || []).map(p => `<p>${E(p)}</p>`).join('')}<div class="note">Draft – issue only after approval by the authorised role (GOV-002).</div></div>`).join('')}
       ${(o.emails || []).map((m, i) => `<div class="circ"><div class="row"><b style="flex:1">Email – ${E(m.subject)}</b><a class="btn ghost sm" href="${E(mail(m))}">Open in email</a><button class="btn ghost sm" data-ecopy="${i}">Copy</button></div>
         <div class="small mut">To: ${E(m.to)}${m.cc ? ' · Cc: ' + E(m.cc) : ''}</div><p style="white-space:pre-wrap">${E(m.body)}</p></div>`).join('')}
-      ${(o.doc_changes || []).length ? `<h3>Documents that will change</h3><ul>${o.doc_changes.map(c => `<li><a href="#documents/${E(c.doc)}">${E(c.doc)}</a> ${E(docTitle(c.doc))}<div class="small mut">${E(c.instruction)}</div></li>`).join('')}</ul>` : ''}
-      ${(o.new_docs || []).length ? `<h3>New documents that will be created</h3><ul>${o.new_docs.map(n => `<li><b>${E(n.title)}</b> <span class="tag">${E(n.prefix)} · ${E(n.layer || '')}</span><div class="small mut">${E(n.purpose || '')} Owner: ${E(n.owner || '')}</div></li>`).join('')}</ul>` : ''}
-      ${(o.answers || []).length ? `<h3>Open questions this settles</h3><ul>${o.answers.map(x => `<li>${E(x.point || x.qid)} → <b>${x.s === 'yes' ? 'Yes, this is what we do' : 'We do it differently: ' + E(x.how || '')}</b></li>`).join('')}</ul>` : ''}
+      ${chgCards(r, o)}
+      ${Object.keys(r.qa || {}).length ? `<h3>Answers that will be recorded</h3><ul>${Object.entries(r.qa).map(([q, v]) => `<li>${E(v.point || q)} → <b>${E(QA_LABEL[v.s] || v.s)}</b>${v.how ? ': ' + E(v.how) : ''}</li>`).join('')}</ul>` : ''}
       ${o.project ? `<h3>Project for management</h3><p><b>${E(o.project.title || '')}</b> – ${E(o.project.objective || o.project.problem || '')}</p>` : ''}
       ${o.reply && o.reply.body ? `<div class="circ"><div class="row"><b style="flex:1">Reply to the person who raised it</b><a class="btn ghost sm" href="${E(mail(o.reply))}">Open in email</a><button class="btn ghost sm" id="rrcopy">Copy</button></div><p style="white-space:pre-wrap">${E(o.reply.body)}</p></div>` : ''}
-      ${r.status === 'Ready to apply' || r.status === 'Applying' ? `<div class="row" style="margin-top:12px"><span class="small mut" style="flex:1">Applying writes the document changes and new documents in (every earlier version is kept), records the settled answers${o.project ? ' and adds the project to Changes' : ''}.</span><button class="btn" id="rapply">${r.status === 'Applying' ? 'Continue applying' : 'Apply everything'}</button></div>` : ''}</div>`;
+      ${r.status === 'Ready to apply' || r.status === 'Applying' ? `<div class="row" style="margin-top:12px"><span class="small mut" style="flex:1">Apply writes exactly the ticked changes shown above (every earlier version is kept), records your answers${o.project ? ' and adds the project to Changes' : ''}. Nothing is re-written by the AI at this point.</span>${chgFailed(o) ? '<button class="btn ghost" id="rretry">Try the failed items again</button>' : ''}<button class="btn" id="rapply">${r.status === 'Applying' ? 'Continue applying' : 'Apply the ticked changes'}</button></div>` : ''}</div>`;
   }
   if (r.status === 'Done') {
-    h += `<div class="card"><b>Applied ✓</b><ul>${(ap.docs || []).map(d => `<li><a href="#documents/${E(d.id)}">${E(d.id)}</a> now v1.${d.v - 1}: ${E(d.summary)}</li>`).join('')}
+    h += `<div class="card"><b>Applied ✓</b><ul>${(ap.docs || []).map(d => `<li><a href="#documents/${E(d.id)}">${E(d.id)}</a> now v1.${d.v - 1}${d.lines ? ` (${d.lines} line${d.lines > 1 ? 's' : ''})` : ''}: ${E(d.summary)}</li>`).join('')}
       ${(ap.new_docs || []).map(d => `<li>New: <a href="#documents/${E(d.id)}">${E(d.id)}</a> ${E(d.title)}</li>`).join('')}
       ${(ap.answers || []).length ? `<li>${ap.answers.length} open question(s) answered</li>` : ''}${ap.project ? '<li>Project added – <a href="#changes">see Changes</a></li>' : ''}</ul>
-      ${(ap.errors || []).length ? `<div class="res bad">Not done: ${E(ap.errors.join(' · '))}</div>` : ''}<p class="small mut">The web books show this now; the PDF and Word editions pick it up at the next daily update. Issue the circular and emails once approved.</p></div>`;
+      ${(ap.errors || []).length && !ap.correction ? `<div class="res bad">Not done: ${E(ap.errors.join(' · '))}</div>` : ''}
+      ${ap.correction ? `<div class="note"><b>Corrected ${E(ap.correction.at || '')}:</b> ${E(ap.correction.text)}${(ap.correction.docs || []).length ? ' ' + ap.correction.docs.map(d => `<a href="#documents/${E(d.id)}" class="ref rd" data-doc="${E(d.id)}">${E(d.id)}</a> v1.${d.v - 1}${d.note ? ' (' + E(d.note) + ')' : ''}`).join(', ') : ''}</div>` : ''}<p class="small mut">The web books show this now; the PDF and Word editions pick it up at the next daily update. Issue the circular and emails once approved.</p></div>`;
   }
   $('#main').innerHTML = h;
   const save = async () => { const selected = [...$('#main').querySelectorAll('[data-o]:checked')].map(x => x.dataset.o); const comment = ($('#rcm') || {}).value || ''; return rpc('gq_request_save', { p_k: S.k, p_data: { id, selected, comment } }); };
   $('#main').querySelectorAll('[data-o]').forEach(c => c.onchange = () => { c.closest('.oc').classList.toggle('sel', c.checked); save().catch(() => {}); });
   const cm = $('#rcm'); if (cm && !cm.disabled) cm.onblur = () => save().catch(() => {});
-  const run = async (action, label) => {
+  const run = async (action, label, extra) => {
     $('#main').querySelectorAll('button').forEach(b => b.disabled = true);
     toast(label, 4000);
-    try { const j = await fn({ action, id }); if (j.busy) toast('Already running – showing progress'); }
+    try { const j = await fn({ action, id, ...(extra || {}) }); if (j.busy) toast('Already running – showing progress'); }
     catch (e) { toast(e.message, 6000); }
     if (action === 'req_apply') { S.docCache = {}; try { const b = await rpc('gq_boot', { p_k: S.k }); S.docs = b.docs || S.docs; S.dmap = Object.fromEntries(S.docs.map(d => [d.id, d])); S.ans = b.answers || S.ans; S.projects = b.projects || S.projects; } catch (e) {} }
     if (location.hash === '#requests/' + id) vRequest(id);
@@ -502,6 +582,8 @@ async function vRequest(id) {
   const b1 = $('#ran'); if (b1) b1.onclick = () => run('req_analyse', 'Analysing…');
   const br = $('#rresume'); if (br) br.onclick = () => run({ Analysing: 'req_analyse', Building: 'req_build', Applying: 'req_apply' }[r.status], 'Resuming…');
   const b2 = $('#rbuild'); if (b2) b2.onclick = async () => { await save(); if (!$('#main').querySelectorAll('[data-o]:checked').length) return toast('Choose at least one option'); run('req_build', 'Drafting the materials…'); };
+  wireQa(r, id); wireChg(r, id);
+  const b4 = $('#rretry'); if (b4) b4.onclick = () => run('req_build', 'Drafting the failed items again…', { retry: true });
   const b3 = $('#rapply'); if (b3) b3.onclick = () => { if (b3.dataset.sure !== '1') { b3.dataset.sure = '1'; b3.textContent = 'Press again to apply'; return; } run('req_apply', 'Applying…'); };
   const bc = $('#rclose'); if (bc) bc.onclick = async () => { if (bc.dataset.sure !== '1') { bc.dataset.sure = '1'; bc.textContent = 'Press again to close'; return; } await rpc('gq_request_save', { p_k: S.k, p_data: { id, status: 'Closed' } }); vRequest(id); };
   const copy = async t => { try { await navigator.clipboard.writeText(t); toast('Copied'); } catch (e) { toast('Copy is blocked here'); } };
