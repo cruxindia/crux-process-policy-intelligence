@@ -34,7 +34,7 @@ async function load() {
   T.C = r.content; T.me = r.me; if (T.code) store.set('code', T.code);
 }
 function gate(msg) {
-  app().innerHTML = `<div class="center"><div class="gate"><span class="logo">C</span><h1>One Crux</h1><p style="color:#5b6478;margin:0">Your 15-minute induction – watch, tap, play.</p>
+  app().innerHTML = `<div class="center"><div class="gate"><img src="logo.png" class="brandlogo" alt="CRUX – You can bank on us"><h1>One Crux</h1><p style="color:#5b6478;margin:0">Your 15-minute induction – watch, tap, play.</p>
     <input id="code" placeholder="TRAINING CODE" autocomplete="off" value="${E(T.code)}"><button class="btn" id="go" style="width:100%">Start</button>
     <p style="font-size:13px;color:#a8322d;min-height:18px">${E(msg || '')}</p><p style="font-size:12.5px;color:#5b6478">HR gives you the training code.</p></div></div>`;
   const go = async () => { T.code = $('#code').value.trim().toUpperCase(); if (!T.code) return; $('#go').disabled = true; try { await load(); home(); } catch (e) { gate(e.message); } };
@@ -46,7 +46,7 @@ function home() {
   speechSynthesis && speechSynthesis.cancel && speechSynthesis.cancel();
   const ch = T.C.chapters, done = ch.filter(c => T.prog[c.id]).length, pct = done / ch.length, R = 32, L = 2 * Math.PI * R;
   const next = ch.findIndex(c => !T.prog[c.id]);
-  app().innerHTML = `<div class="home"><header><span class="logo" style="width:52px;height:52px;font-size:26px">C</span><div><h1>${E(T.C.title)}</h1><p>${E(T.C.intro)}</p></div>
+  app().innerHTML = `<div class="home"><header><span class="logowhite"><img src="logo.png" alt="CRUX"></span><div><h1>${E(T.C.title)}</h1><p>${E(T.C.intro)}</p></div>
     <div class="ring"><svg width="74" height="74"><circle cx="37" cy="37" r="${R}" stroke="#ffffff26" stroke-width="7" fill="none"/><circle cx="37" cy="37" r="${R}" stroke="#2fbf71" stroke-width="7" fill="none" stroke-linecap="round" stroke-dasharray="${L}" stroke-dashoffset="${L * (1 - pct)}" style="transition:stroke-dashoffset 1s"/></svg><b>${done}/${ch.length}</b></div></header>
     <div class="top-actions">${next >= 0 ? `<button class="btn" style="--c:#c8102e" id="cont">${done ? 'Continue' : 'Start'} ▶</button>` : `<button class="btn" style="--c:#2fbf71" id="cert">🎓 Get my certificate</button>`}
       <button class="btn ghost" id="voice">${T.voice ? '🔊 Narration on' : '🔈 Narration off'}</button>${done ? '<button class="btn ghost" id="reset">↺ Start over</button>' : ''}</div>
@@ -230,7 +230,7 @@ function cert() {
   const all = T.C.chapters.every(c => T.prog[c.id]); if (!all) return home();
   const [sc, tt] = store.get('score', [T.score, T.total]), name = T.me?.name || store.get('name', '');
   const rec = store.get('recorded', null);
-  app().innerHTML = `<div class="center"><div class="cert"><div style="font-size:52px">🎓</div><div style="letter-spacing:3px;font-size:12px;color:#5b6478">CRUX RISK MANAGEMENT PVT. LTD.</div><h1>Certificate of completion</h1>
+  app().innerHTML = `<div class="center"><div class="cert"><img src="logo.png" class="brandlogo" alt="CRUX"><div style="font-size:40px">🎓</div><div style="letter-spacing:2px;font-size:11.5px;color:#5b6478">CRUX RISK MANAGEMENT PRIVATE LIMITED · CIN U74999MH2015PTC271164</div><h1>Certificate of completion</h1>
     ${rec ? `<p>This is to certify that</p><div class="nm">${E(rec.name)}</div><p>has completed <b>One Crux – the induction</b><br>${E(rec.branch || '')}</p><p style="color:#5b6478;font-size:14px">Quick checks: ${sc} of ${tt} right first time · ${new Date(rec.at).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })}</p>
       <p style="font-size:13px;color:#5b6478">${E(T.C.outro)}</p><div class="noprint" style="display:flex;gap:10px;justify-content:center;margin-top:14px"><button class="btn light" id="h">Back</button><button class="btn" onclick="print()">Print / save PDF</button></div>`
     : `<p>Well done – all eight chapters complete. Enter your details for your certificate. HR receives a record that you finished.</p>

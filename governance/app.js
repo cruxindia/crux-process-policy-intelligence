@@ -43,6 +43,7 @@ function paramValues() {
 function inl(s) {
   const P = S.pv || {};
   let h = E(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+  if (window.ASSIST && !S.noLinks) h = ASSIST.linkRefs(h, S.renderSelf);
   return h.replace(/⟦p:([a-z_]+)\|([^⟧]*)⟧/g, (m, name, def) => {
     const kind = (S.meta.params || {})[name]?.fmt, v = fmt(kind, P[name]);
     return `<span class="pv${v ? ' set' : ''}" data-p="${name}" title="${v ? 'Set by a department answer' : 'Standard value – a department can change it'}">${v ? E(v) : def}</span>`;
@@ -68,12 +69,14 @@ function blocks(bl, sn, svg) {
   }
   return h;
 }
-function docHTML(d) {
+const LETTERHEAD = `<div class="lh"><img src="logo.png" alt="CRUX – You can bank on us"><div><b>CRUX Risk Management Private Limited</b><br>CIN U74999MH2015PTC271164 · Regd. office: 301, Surya Sadan, Ram Maruti Road, Naupada, Thane (W) 400602, Maharashtra · cruxindia.co.in</div></div>`;
+function docHTML(d, compact) {
   const m = (d.spec && d.spec.meta) || {};
-  let n = 0;
-  const secs = (d.spec.sections || []).map(s => { n++; return `<h2>${n}. ${E(s.h)}</h2>` + blocks(s.blocks, n, d.svg); }).join('');
+  let n = 0; S.renderSelf = d.id;
+  const secs = (d.spec.sections || []).map((s, i) => { n++; return `<h2 data-s="${i}">${n}. ${E(s.h)}</h2>` + blocks(s.blocks, n, d.svg); }).join('');
+  S.renderSelf = null;
   const conf = S.qs.filter(q => (q.docs || []).includes(d.id) && S.ans[q.id]).map(q => `<div><b>${E(deptName(q.dept))}:</b> ${E(answerText(q, S.ans[q.id]))} <span class="mut small">· ${E(S.ans[q.id].by || '')}, ${when(S.ans[q.id].at)}</span></div>`).join('');
-  return `<article class="doc"><div class="ctl">CRUX_${E(d.id)} · Version 1.${d.v - 1}${d.v > 1 ? ` · updated ${when(d.u)} by ${E(d.by || '')}` : ''} · Owner: ${E(d.owner || m.owner || '')}</div><h1>${E(d.title)}</h1>
+  return `<article class="doc">${compact ? '' : LETTERHEAD}<div class="ctl">CRUX_${E(d.id)} · Version 1.${d.v - 1}${d.v > 1 ? ` · updated ${when(d.u)} by ${E(d.by || '')}` : ''} · Owner: ${E(d.owner || m.owner || '')}</div><h1>${E(d.title)}</h1>
     ${conf ? `<div class="conf"><b>What the departments confirmed</b>${conf}</div>` : ''}${secs}</article>`;
 }
 
@@ -135,16 +138,17 @@ async function poll() {
 
 /* ---------------- navigation ---------------- */
 function tabs() {
-  const t = [['questions', 'Questions'], ['documents', 'Documents'], ['books', 'Books'], ['changes', 'Changes']];
+  const t = [['review', 'Review'], ['questions', 'Questions'], ['documents', 'Documents'], ['laws', 'Laws'], ['books', 'Books'], ['changes', 'Changes']];
   if (canReq()) t.push(['requests', 'Requests']);
   if (S.me.admin) t.push(['admin', 'People']);
   $('#tabs').innerHTML = t.map(([k, l]) => `<a href="#${k}" class="${S.view === k ? 'on' : ''}">${l}</a>`).join('') + '<a href="training/" title="Interactive induction">Training ↗</a>';
 }
 function route(keep) {
   const h = location.hash.replace(/^#/, '') || 'questions', [v, a, b] = h.split('/');
-  S.view = v; tabs();
+  S.view = v; tabs(); if (!(v === 'review' && a)) document.body.classList.remove('wide');
   const y = keep ? scrollY : 0;
-  const views = { questions: vQuestions, documents: () => a ? vDoc(a) : vDocuments(), books: () => a ? vBook(a, b) : vBooks(), changes: vChanges, admin: vAdmin, requests: () => a ? vRequest(+a) : vRequests() };
+  const views = { questions: vQuestions, documents: () => a ? vDoc(a) : vDocuments(), books: () => a ? vBook(a, b) : vBooks(), changes: vChanges, admin: vAdmin, requests: () => a ? vRequest(+a) : vRequests(),
+    review: () => a ? ASSIST.vReviewDoc(a) : ASSIST.vReview(), laws: () => a ? ASSIST.vLaw(a) : ASSIST.vLaws() };
   (views[v] || vQuestions)();
   if (keep) scrollTo(0, y); else scrollTo(0, 0);
 }
@@ -266,10 +270,12 @@ function vDocuments() {
   const L = S.docs.filter(d => (!dep || d.d === dep) && (!q || (d.id + ' ' + d.t).toLowerCase().includes(q)));
   $('#main').innerHTML = `<h1>Documents</h1><p class="mut">Every policy, procedure and form, always the current text. Highlighted values come from department answers.</p>
     <div class="row noprint"><input id="dq" placeholder="Search by title or ID" value="${E(S.dq || '')}" style="flex:2;min-width:200px"><select id="dd" style="flex:1;min-width:160px"><option value="">All departments</option>${(S.meta.depts || []).map(([k, l]) => `<option value="${k}"${k === dep ? ' selected' : ''}>${E(l)}</option>`).join('')}</select></div>
-    <div class="card list" style="padding:6px 14px">${L.slice(0, 400).map(d => `<a class="it" href="#documents/${E(d.id)}"><span class="id">${E(d.id)}</span><span style="flex:1">${E(d.t)}</span>${d.c ? '<span class="tag live">changed live</span>' : ''}${d.v > 1 ? `<span class="tag">v1.${d.v - 1}</span>` : ''}</a>`).join('') || '<div class="empty">Nothing matches.</div>'}</div>`;
+    <div class="card list" style="padding:6px 14px">${L.slice(0, 400).map(d => `<a class="it" href="#documents/${E(d.id)}"><span class="id">${E(d.id)}</span><span style="flex:1">${E(d.t)}</span>${d.c ? '<span class="tag live">changed live</span>' : ''}${d.v > 1 ? `<span class="tag">v1.${d.v - 1}</span>` : ''}${rvTag(d.id)}</a>`).join('') || '<div class="empty">Nothing matches.</div>'}</div>`;
   const dq = $('#dq'); dq.oninput = () => { S.dq = dq.value; const p = dq.selectionStart; vDocuments(); const n = $('#dq'); n.focus(); n.setSelectionRange(p, p); };
   $('#dd').onchange = e => { S.dd = e.target.value; vDocuments(); };
+  if (!S.rv && window.ASSIST) ASSIST.reviewStatus().then(() => { if (S.view === 'documents' && !location.hash.split('/')[1]) vDocuments(); }).catch(() => {});
 }
+function rvTag(id) { if (!S.rv || !window.ASSIST) return ''; const st = ASSIST.rvState(id); return st === 'changes' ? '<span class="tag bad">changes requested</span>' : st.startsWith('approved') ? '<span class="tag ok">reviewed</span>' : ''; }
 async function getDoc(id) {
   const c = S.docCache[id]; if (c && c.v === (S.dmap[id] || {}).v) return c;
   const d = await rpc('gq_doc', { p_k: S.k, p_id: id }); if (!d) throw new Error('Not found');
@@ -281,7 +287,7 @@ async function vDoc(id) {
   const can = canDept(d.dept);
   const hist = (d.history || []);
   $('#main').innerHTML = `<div class="row noprint"><a href="#documents" class="btn ghost sm">← All documents</a><span class="sp"></span>
-      ${can ? '<button class="btn sm" id="chg">Change this document</button>' : ''}<button class="btn ghost sm" onclick="print()">Print / PDF</button></div>
+      ${can ? `<a class="btn ghost sm" href="#review/${E(id)}">Review this document</a><button class="btn sm" id="chg">Change this document</button>` : ''}<button class="btn ghost sm" onclick="print()">Print / PDF</button></div>
     <div id="chgbox"></div>${docHTML(d)}
     ${hist.length ? `<div class="card hist noprint"><h2 style="margin-top:0">Versions</h2>${hist.map(h => `<div class="row"><span><b>v1.${h.v - 1}</b> · ${E(h.reason || '')} <span class="mut">– ${E(h.by || '')}, ${when(h.at)}</span></span><span class="sp"></span>${can && h.v !== d.v ? `<button class="btn link" data-undo="${h.v}">Restore this version</button>` : (h.v === d.v ? '<span class="tag ok">current</span>' : '')}</div>`).join('')}</div>` : ''}`;
   const c = $('#chg'); if (c) c.onclick = () => changeBox(d);
@@ -506,7 +512,7 @@ async function vRequest(id) {
   $('#main').querySelectorAll('[data-cprint]').forEach(b => b.onclick = () => {
     const c = o.circulars[+b.dataset.cprint], w = window.open('', '_blank'); if (!w) return toast('Allow pop-ups to print');
     w.document.write(`<!doctype html><title>${E(c.title)}</title><style>body{font:15px/1.55 Georgia,serif;max-width:720px;margin:40px auto;color:#14213d}h1{font:700 20px Arial;margin:0}.lh{border-bottom:3px solid #1f3b73;padding-bottom:10px;margin-bottom:22px}.mut{color:#5b6478;font:13px Arial}.dr{border:1px dashed #b26a00;color:#7a4a00;padding:6px 10px;font:12px Arial;margin-bottom:18px}</style>
-      <div class="lh"><h1>CRUX Risk Management Pvt. Ltd.</h1><div class="mut">Office circular · ${E(r.ref)} · ${E(o.date || '')}</div></div><div class="dr">DRAFT – to be issued only after approval by the authorised role under GOV-002</div>
+      <div class="lh"><img src="${location.href.replace(/[#?].*$/, '').replace(/[^/]*$/, '')}logo.png" style="height:46px"><h1 style="margin-top:6px">CRUX Risk Management Private Limited</h1><div class="mut">CIN U74999MH2015PTC271164 · Regd. office: 301, Surya Sadan, Ram Maruti Road, Naupada, Thane (W) 400602 · cruxindia.co.in</div><div class="mut">Office circular · ${E(r.ref)} · ${E(o.date || '')}</div></div><div class="dr">DRAFT – to be issued only after approval by the authorised role under GOV-002</div>
       <p><b>To:</b> ${E(c.to)}<br><b>From:</b> ${E(c.from_role)}<br><b>Subject:</b> ${E(c.subject)}</p>${(c.body || []).map(p => `<p>${E(p)}</p>`).join('')}<p><b>Effective:</b> ${E(c.effective || 'From the date of issue')}</p><p style="margin-top:40px">${E(c.from_role)}<br>Crux Risk Management Pvt. Ltd.</p>`);
     w.document.close(); setTimeout(() => w.print(), 300);
   });
@@ -523,4 +529,4 @@ async function vRequest(id) {
   }
 }
 
-boot();
+window.addEventListener('DOMContentLoaded', boot);

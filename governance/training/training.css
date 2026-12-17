@@ -143,3 +143,4 @@ button{font:inherit;cursor:pointer;border:0}
 .cert input{font:inherit;font-size:17px;padding:10px 12px;border:2px solid #dfe4ee;border-radius:12px;width:100%;margin:6px 0}
 @media print{body{background:#fff}.noprint{display:none!important}.cert{box-shadow:none}}
 .btn:disabled{opacity:.35;cursor:default;box-shadow:none}.btn.pulse{animation:pulsebtn 1.4s ease-in-out 2}@keyframes pulsebtn{50%{transform:scale(1.07)}}
+.brandlogo{height:54px;display:block;margin:0 auto 6px}.logowhite{background:#fff;border-radius:12px;padding:8px 12px;display:inline-flex}.logowhite img{height:34px}
