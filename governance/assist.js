@@ -206,7 +206,7 @@ async function vReviewDoc(id) {
           <div class="row" style="margin:8px 0"><select id="rvsec" style="max-width:280px"><option value="">General comment</option>${d.spec.sections.map((s, i) => `<option value="${i}">§${i + 1} ${E(s.h)}</option>`).join('')}</select><span class="small mut">Comment on the whole document or a section</span></div>
           <textarea id="rvc" placeholder="What should change? e.g. “Approval is by the Branch Manager, not the Zonal Head” – leave empty to approve as it is"></textarea>
           <div id="rvlist"></div>
-          <label class="small" style="display:block;margin:6px 0"><input type="checkbox" id="rvapply" style="width:auto"> Also write my changes into the document now (every earlier version is kept)</label>
+          <label class="small" style="display:block;margin:6px 0"><input type="checkbox" id="rvapply" style="width:auto"> Also draft my changes into the document – you see the exact lines and chart changes, then press Apply</label>
           <div class="row"><span class="small mut" id="rvtime"></span><span class="sp"></span><button class="btn ghost" id="rvchg">Request changes</button><button class="btn ghost" id="rvokc">Approve with comments</button><button class="btn ok" id="rvok">✓ Approve</button></div>
           <div id="rvout"></div></div>
       </div>
@@ -259,9 +259,14 @@ async function vReviewDoc(id) {
       await rpc('gq_review_save', { p_k: S.k, p_doc: id, p_verdict: verdict, p_comments: comments, p_minutes: Math.round((Date.now() - S.rvT0) / 6000) / 10 });
       S.rv = null; await reviewStatus(true);
       if (verdict !== 'approved' && $('#rvapply').checked && canDept(d.dept)) {
-        $('#rvout').innerHTML = '<div class="res wait"><span class="spin"></span>Writing your changes into the document…</div>';
-        try { const j = await fn({ action: 'change', doc: id, request: comments.map(c => (c.s !== '' ? `In section ${+c.s + 1} (${d.spec.sections[c.s].h}): ` : '') + c.t).join('\n') }); delete S.docCache[id]; S.dmap[id].v = j.v; S.dmap[id].c = true; toast('Saved and written in – ' + j.summary, 5000); }
-        catch (e) { toast('Review saved. The change could not be written in: ' + e.message, 7000); }
+        $('#rvout').innerHTML = '<div class="res wait"><span class="spin"></span>Review saved. Drafting your changes into the document…</div>';
+        const go = () => { location.hash = nextTodo ? '#review/' + nextTodo.id : '#review'; };
+        try {
+          const j = await fn({ action: 'change', doc: id, preview: true, request: comments.map(c => (c.s !== '' ? `In section ${+c.s + 1} (${d.spec.sections[c.s].h}): ` : '') + c.t).join('\n') });
+          if (j.none) { toast('Review saved. ' + j.summary, 6000); return go(); }
+          previewBox($('#rvout'), j, async () => { const k = await fn({ action: 'change_apply', plan: j.plan }); delete S.docCache[id]; S.dmap[id].v = k.v; S.dmap[id].c = true; toast('Applied – ' + k.summary, 5000); go(); }, go);
+        } catch (e) { toast('Review saved. The change could not be drafted: ' + e.message, 7000); go(); }
+        return;
       } else toast(verdict === 'approved' ? 'Approved' : 'Review saved');
       location.hash = nextTodo ? '#review/' + nextTodo.id : '#review';
     } catch (e) { toast(e.message, 5000); $('#rvact').querySelectorAll('button').forEach(b => b.disabled = false); }

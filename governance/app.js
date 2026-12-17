@@ -279,6 +279,7 @@ function rvTag(id) { if (!S.rv || !window.ASSIST) return ''; const st = ASSIST.r
 async function getDoc(id) {
   const c = S.docCache[id]; if (c && c.v === (S.dmap[id] || {}).v) return c;
   const d = await rpc('gq_doc', { p_k: S.k, p_id: id }); if (!d) throw new Error('Not found');
+  if (d.dg_live && d.dg && window.VIZMAP) { try { d.svg = await VIZMAP.svg(d.dg); } catch (e) { /* keep the book chart */ } }
   S.docCache[id] = d; if (S.dmap[id]) S.dmap[id].v = d.v; return d;
 }
 async function vDoc(id) {
@@ -297,14 +298,17 @@ async function vDoc(id) {
   });
 }
 function changeBox(d) {
-  $('#chgbox').innerHTML = `<div class="card noprint"><b>What should change in ${E(d.id)}?</b><p class="small mut">Describe it in plain words, for example “Leave requests are approved in the HRMS by the reporting manager within 2 working days.” The change is written in straight away; every earlier version stays and can be restored.</p>
-    <textarea id="chgt"></textarea><div class="row" style="margin-top:8px"><span class="sp"></span><button class="btn ghost" id="chgc">Cancel</button><button class="btn" id="chgs">Write it in</button></div><div id="chgo"></div></div>`;
+  $('#chgbox').innerHTML = `<div class="card noprint"><b>What should change in ${E(d.id)}?</b><p class="small mut">Describe it in plain words, for example “Leave requests are approved in the HRMS by the reporting manager within 2 working days.” You first see exactly which lines and which parts of the process map change; nothing is written until you press Apply. Every earlier version stays and can be restored.</p>
+    <textarea id="chgt"></textarea><div class="row" style="margin-top:8px"><span class="sp"></span><button class="btn ghost" id="chgc">Cancel</button><button class="btn" id="chgs">Draft the change</button></div><div id="chgo"></div></div>`;
   $('#chgt').focus(); $('#chgc').onclick = () => $('#chgbox').innerHTML = '';
   $('#chgs').onclick = async () => {
     const t = $('#chgt').value.trim(); if (t.length < 8) return toast('Please describe the change');
-    const b = $('#chgs'); b.disabled = true; $('#chgo').innerHTML = '<div class="res wait"><span class="spin"></span>Writing the change into the document… about 20 seconds.</div>';
-    try { const j = await fn({ action: 'change', doc: d.id, request: t }); delete S.docCache[d.id]; S.dmap[d.id].v = j.v; S.dmap[d.id].c = true; toast('Done – ' + j.summary, 5000); vDoc(d.id); }
-    catch (e) { $('#chgo').innerHTML = `<div class="res bad">${E(e.message)}</div>`; b.disabled = false; }
+    const b = $('#chgs'); b.disabled = true; $('#chgo').innerHTML = '<div class="res wait"><span class="spin"></span>Drafting the change… about 20 seconds.</div>';
+    try {
+      const j = await fn({ action: 'change', doc: d.id, request: t, preview: true });
+      if (j.none) { $('#chgo').innerHTML = `<div class="res">${E(j.summary)}</div>`; b.disabled = false; return; }
+      previewBox($('#chgo'), j, async () => { const k = await fn({ action: 'change_apply', plan: j.plan }); delete S.docCache[d.id]; S.dmap[d.id].v = k.v; S.dmap[d.id].c = true; toast('Applied – ' + k.summary, 5000); vDoc(d.id); }, () => { b.disabled = false; });
+    } catch (e) { $('#chgo').innerHTML = `<div class="res bad">${E(e.message)}</div>`; b.disabled = false; }
   };
 }
 
@@ -474,6 +478,23 @@ function wdiff(a, b) {
   return out.replace(/<\/del><del>/g, '').replace(/<\/ins><ins>/g, '');
 }
 const trimCells = t => String(t ?? '').replace(/(\s*\|\s*)+$/, '');
+function diffList(diff, refused) {
+  let lastH = '';
+  let h = `<div class="dlist">${(diff || []).map(d => { const hh = d.h !== lastH ? `<div class="dh">${E(d.h)}</div>` : ''; lastH = d.h;
+    const bf = trimCells(d.before), af = trimCells(d.after);
+    return hh + `<div class="dl ${d.before === null ? 'add' : d.after === null ? 'rem' : 'mod'}">${d.before === null ? `<ins>${E(af)}</ins>` : d.after === null ? `<del>${E(bf)}</del>` : wdiff(bf, af)}</div>`; }).join('')}</div>`;
+  if ((refused || []).length) h += `<details class="small mut"><summary>${refused.length} suggested edit(s) were blocked by the safety checks</summary><ul>${refused.map(x => `<li>${E(x)}</li>`).join('')}</ul></details>`;
+  return h;
+}
+// a drafted single-document change: show it, then Apply or Discard
+function previewBox(box, j, onApply, onDiscard) {
+  const map = (j.diff || []).some(x => x.h === 'Process map');
+  box.innerHTML = `<div class="chg"><div class="row"><b style="flex:1">Draft – nothing written yet</b><span class="tag">${j.diff.length} line${j.diff.length > 1 ? 's' : ''}</span>${map ? '<span class="tag ok">map updated</span>' : ''}</div>
+    <div class="small mut">${E(j.summary || '')}</div>${j.warn ? `<div class="res bad small">${E(j.warn)}</div>` : ''}${diffList(j.diff, j.refused)}
+    <div class="row" style="margin-top:8px"><span class="sp"></span><button class="btn ghost" data-pv="no">Discard</button><button class="btn" data-pv="ok">Apply</button></div></div>`;
+  box.querySelector('[data-pv="no"]').onclick = () => { box.innerHTML = ''; onDiscard && onDiscard(); };
+  box.querySelector('[data-pv="ok"]').onclick = async ev => { ev.target.disabled = true; try { await onApply(); } catch (e) { toast(e.message, 6000); ev.target.disabled = false; } };
+}
 const chgFailed = o => [...(o.doc_changes || []), ...(o.new_docs || [])].some(x => x.state === 'failed' || x.state === 'pending');
 function chgCards(r, o) {
   const items = [...(o.doc_changes || []), ...(o.new_docs || [])];
@@ -485,13 +506,7 @@ function chgCards(r, o) {
     let body = `<div class="small mut">${E(c.summary || c.instruction)}</div>`;
     if (c.warn) body += `<div class="res bad small">${E(c.warn)}</div>`;
     if (c.state === 'failed') body += `<div class="res bad small">${E(c.error || 'Could not draft')}</div>`;
-    if (c.state === 'ok') {
-      let lastH = '';
-      body += `<div class="dlist">${c.diff.map(d => { const hh = d.h !== lastH ? `<div class="dh">${E(d.h)}</div>` : ''; lastH = d.h;
-        const bf = trimCells(d.before), af = trimCells(d.after);
-        return hh + `<div class="dl ${d.before === null ? 'add' : d.after === null ? 'rem' : 'mod'}">${d.before === null ? `<ins>${E(af)}</ins>` : d.after === null ? `<del>${E(bf)}</del>` : wdiff(bf, af)}</div>`; }).join('')}</div>`;
-      if ((c.refused || []).length) body += `<details class="small mut"><summary>${c.refused.length} suggested edit(s) were blocked by the safety checks</summary><ul>${c.refused.map(x => `<li>${E(x)}</li>`).join('')}</ul></details>`;
-    }
+    if (c.state === 'ok') body += diffList(c.diff, c.refused);
     return `<div class="chg${on ? '' : ' off'}">${head}${body}</div>`;
   }).join('');
   const nd = (o.new_docs || []).map((n, i) => {
