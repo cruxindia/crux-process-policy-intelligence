@@ -380,7 +380,20 @@ async function vAdmin() {
     <div class="card list" style="padding:6px 14px">${ppl.map(p => `<div class="it"><span style="flex:1"><b>${E(p.name)}</b> <span class="tag">${E(p.dept === 'all' ? 'All departments' : deptName(p.dept))}</span>${p.admin ? '<span class="tag ok">manager</span>' : ''}<br><span class="small mut">${p.seen ? 'Last opened ' + when(p.seen) : 'Not opened yet'}</span></span>
       <button class="btn ghost sm" data-cp="${E(p.token)}">Copy link</button>${p.token === S.k ? '' : `<button class="btn link" data-rm="${E(p.token)}">Remove</button>`}</div>`).join('')}</div>
     <h2>Progress by department</h2><div class="card">${prog}</div>
+    <h2>Issue &amp; Risk Logger connection</h2><div class="card" id="irl"><span class="mut">Loading…</span></div>
     <h2>Training – One Crux induction</h2><div class="card" id="trn"><span class="mut">Loading…</span></div>`;
+  const irl = (act, key) => rpc('gq_intake_admin', { p_k: S.k, p_action: act }).then(t => { const el = $('#irl'); if (!el) return;
+    const script = location.origin + location.pathname.replace(/[^/]*$/, '') + 'irl_sync.txt';
+    el.innerHTML = `<p class="mut small">New cases in the Issue &amp; Risk Logger sheet arrive in Requests by themselves (every 15 minutes), marked confidential, with no reporter details. The sheet gets a <b>PolicySync</b> tab showing each case's request and outcome.</p>
+      <div class="part"><b style="flex:1">Connection</b><span class="tag ${t.active ? 'ok' : ''}">${t.active ? 'key active' : 'not connected'}</span></div>
+      <div class="part"><b style="flex:1">Last sync from the sheet</b><span class="mut small">${t.last_sync ? when(t.last_sync) : 'never'}</span></div>
+      <div class="part"><b style="flex:1">Cases linked</b><span class="tag">${t.linked}/${t.cases}</span></div>
+      ${t.key ? `<div class="res ok"><b>Sync key – copy it now, it is shown only once.</b> Paste it in the sheet script (step 3 of the setup). <input value="${E(t.key)}" readonly onclick="this.select()" style="margin-top:6px"></div>` : ''}
+      <div class="row" style="margin-top:8px"><a class="btn ghost sm" href="${E(script)}" target="_blank" rel="noopener">Sheet script – copy into Apps Script</a><span class="sp"></span>${t.active ? '<button class="btn link" id="irlrv">Disconnect</button>' : ''}<button class="btn sm" id="irlnew">${t.active ? 'Make a new key' : 'Create sync key'}</button></div>`;
+    $('#irlnew').onclick = () => { if (t.active && $('#irlnew').dataset.sure !== '1') { $('#irlnew').dataset.sure = '1'; $('#irlnew').textContent = 'Press again – the old key stops working'; return; } irl('new_key'); };
+    const rv = $('#irlrv'); if (rv) rv.onclick = () => { if (rv.dataset.sure !== '1') { rv.dataset.sure = '1'; rv.textContent = 'Press again to disconnect'; return; } irl('revoke'); };
+  }).catch(e => { const el = $('#irl'); if (el) el.innerHTML = `<span class="mut">${E(e.message)}</span>`; });
+  irl('status');
   rpc('gq_training_admin', { p_k: S.k }).then(t => { const el = $('#trn'); if (!el) return; const url = location.origin + location.pathname.replace(/[^/]*$/, '') + 'training/';
     el.innerHTML = `<p>Share this link and code with every employee: <b>${E(url)}</b> · code <b style="letter-spacing:1px">${E(t.code)}</b> <button class="btn ghost sm" id="trcp">Copy invite</button></p>
       <p class="small mut">${t.runs.length} completed</p>${t.runs.slice(0, 50).map(r => `<div class="part"><b style="flex:1">${E(r.name)}</b><span class="mut small">${E(r.branch || '')}</span><span class="tag">${r.score}/${r.total}</span><span class="mut small">${when(r.at)}</span></div>`).join('')}`;
@@ -412,7 +425,7 @@ async function vRequests() {
     <p class="mut">Log a process change request, a complaint or a suggestion. It is checked against every current policy and process, you choose what to do, and everything needed is drafted and applied for you.</p>
     <div id="rform"></div>
     <div class="kpis"><div class="kpi"><b>${open.length}</b><span class="mut small">open</span></div><div class="kpi"><b>${L.filter(r => r.status === 'Done').length}</b><span class="mut small">applied</span></div><div class="kpi"><b>${L.length}</b><span class="mut small">all</span></div></div>
-    <div class="card list" style="padding:6px 14px">${L.map(r => `<a class="it" href="#requests/${r.id}"><span class="id">${E(r.ref)}</span><span style="flex:1"><b>${E(r.title)}</b><br><span class="small mut">${E(r.kind)} · ${r.dept === 'admin' ? 'Administration' : 'HR'}${r.raised_by ? ' · from ' + E(r.raised_by) : ''}</span></span><span class="tag ${r.status === 'Done' ? 'ok' : r.status === 'Closed' ? '' : 'live'}">${E(r.status)}</span><span class="mut small">${when(r.at)}</span></a>`).join('') || '<div class="empty">No requests yet. Press “New request” to log the first one.</div>'}</div>`;
+    <div class="card list" style="padding:6px 14px">${L.map(r => `<a class="it" href="#requests/${r.id}"><span class="id">${E(r.ref)}</span><span style="flex:1"><b>${E(r.title)}</b><br><span class="small mut">${E(r.kind)} · ${r.dept === 'admin' ? 'Administration' : 'HR'}${r.raised_by ? ' · from ' + E(r.raised_by) : ''}</span></span>${r.src_ref ? `<span class="tag">${E(r.src_ref)}</span>` : ''}${r.restricted ? '<span class="tag bad" title="Visible to administrators only">confidential</span>' : ''}<span class="tag ${r.status === 'Done' ? 'ok' : r.status === 'Closed' ? '' : 'live'}">${E(r.status)}</span><span class="mut small">${when(r.at)}</span></a>`).join('') || '<div class="empty">No requests yet. Press “New request” to log the first one.</div>'}</div>`;
   $('#rnew').onclick = () => reqForm();
 }
 function reqForm() {
@@ -537,6 +550,7 @@ async function vRequest(id) {
   const sel = new Set(r.selected || []);
   let h = `<div class="row noprint"><a href="#requests" class="btn ghost sm">← All requests</a><span class="sp"></span>${r.status !== 'Closed' && r.status !== 'Done' ? '<button class="btn link" id="rclose">Close without action</button>' : ''}</div>
     <h1>${E(r.ref)} · ${E(r.title)}</h1><p class="small mut">${E(r.kind)} · ${r.dept === 'admin' ? 'Administration' : 'HR'}${r.raised_by ? ' · raised by ' + E(r.raised_by) : ''} · logged by ${E(r.by_name || '')}, ${when(r.at)}</p>
+    ${r.src === 'logger' || r.restricted ? `<div class="note row" style="gap:10px;align-items:center"><span style="flex:1">${r.src === 'logger' ? `From the <b>Issue &amp; Risk Logger</b>, case <b>${E(r.src_ref || '')}</b>. The case itself (owner, reminders, reply to the reporter) stays in the register; this request is for the policy and process side only. ` : ''}${r.restricted ? '<b>Confidential</b> – only administrators can see it.' : 'Visible to the HR and Administration offices.'}</span>${S.me.admin ? `<button class="btn ghost sm" id="rconf">${r.restricted ? 'Open to HR &amp; Admin offices' : 'Make confidential'}</button>` : ''}</div>` : ''}
     <div class="steps">${STEPS.map((x, i) => `<div class="st${i < st ? ' done' : i === st ? ' on' : ''}"><i>${i < st ? '✓' : i + 1}</i><span>${x}</span></div>`).join('')}</div>
     @@PROG@@<details class="card recv"${st === 0 && !busy ? ' open' : ''}><summary><b>Received</b> <span class="mut small">${E(r.details.slice(0, 140))}${r.details.length > 140 ? '…' : ''}</span></summary><p style="white-space:pre-wrap;margin:8px 0 0">${E(r.details)}</p></details>`;
   if (r.error) h += `<div class="res bad">${E(r.error)}</div>`;
@@ -613,7 +627,10 @@ async function vRequest(id) {
       <p><b>To:</b> ${E(c.to)}<br><b>From:</b> ${E(c.from_role)}<br><b>Subject:</b> ${E(c.subject)}</p>${(c.body || []).map(p => `<p>${E(p)}</p>`).join('')}<p><b>Effective:</b> ${E(c.effective || 'From the date of issue')}</p><p style="margin-top:40px">${E(c.from_role)}<br>Crux Risk Management Pvt. Ltd.</p>`);
     w.document.close(); setTimeout(() => w.print(), 300);
   });
-  if (S.reqAuto === id && r.status === 'New') { S.reqAuto = null; b1 && b1.click(); }
+  const rcf = $('#rconf'); if (rcf) rcf.onclick = async () => { rcf.disabled = true; try { await rpc('gq_request_save', { p_k: S.k, p_data: { id, restricted: !r.restricted } }); toast(r.restricted ? 'Now visible to the HR and Administration offices' : 'Now confidential'); vRequest(id); } catch (e) { toast(e.message, 5000); rcf.disabled = false; } };
+  S.autoTried = S.autoTried || {};
+  const autoLog = r.src === 'logger' && r.status === 'New' && !r.error && !r.analysis && !S.autoTried[id];   // register cases analyse themselves the first time they are opened
+  if ((S.reqAuto === id || autoLog) && r.status === 'New') { S.reqAuto = null; S.autoTried[id] = 1; b1 && b1.click(); }
   clearInterval(S.reqTick); clearTimeout(S.reqWatch);
   if (busy) {
     // smooth bar: moves from this step's start towards its end over the usual time, never past 95% of the step

@@ -1,0 +1,115 @@
+/**
+ * CRUX Issue & Risk Logger  →  CRUX Policy (Requests)
+ * -----------------------------------------------------------------------------
+ * Every 15 minutes this sends NEW cases from the logger's "Cases" tab to CRUX Policy → Requests, where each one is
+ * analysed against the company's policies and processes. It also writes a "PolicySync" tab in the sheet showing,
+ * for every case, the request number, where it stands and what was done (documents revised, circular, etc.).
+ *
+ * What is sent: case ID, revision, type, category, title, description, severity, likelihood, department, status,
+ * date it happened, whether it was anonymous, and the reporter group (e.g. "Employee").
+ * What is NEVER sent: reporter name, phone or e-mail, owner details, notes, attachments. E-mail addresses and phone
+ * numbers inside a description are also masked by CRUX Policy on arrival.
+ * POSH / sexual-harassment cases are not sent at all: they belong only to the Internal Committee.
+ * The logger itself is not changed: this script only reads "Cases" and writes its own "PolicySync" tab.
+ *
+ * SET-UP (once, about 3 minutes) – use the Google account that owns the sheet:
+ *   1. Go to https://script.new  (a new, separate Apps Script project – the logger's own script is not touched).
+ *      Name it "CRUX Policy sync" and replace the sample code with this whole file.
+ *   2. In CRUX Policy → People → "Issue & Risk Logger connection", press "Create sync key" and copy the key.
+ *   3. In Apps Script: Project Settings (gear icon) → Script properties → Add script property:
+ *        Property: SYNC_KEY      Value: <the key you copied>        → Save.
+ *   4. Back in the editor, choose the function "install" in the toolbar and press Run. Allow the permissions it asks
+ *      for (read/write this spreadsheet, connect to an external service, run on a timer).
+ *   Done: the first sync runs at once; after that every 15 minutes. "syncNow" runs it by hand at any time.
+ *   To stop: run "uninstall", or press "Disconnect" in CRUX Policy.
+ */
+const PS = {
+  SHEET_ID: '1nLhLCHwE_BcyadG-8vfjcio6qNOpA_hXwJDnCHXh2hQ',
+  CASES_TAB: 'Cases',
+  SYNC_TAB: 'PolicySync',
+  ENDPOINT: 'https://pahzxpileudulljgaciw.supabase.co/functions/v1/gq-intake',
+  EVERY_MINUTES: 15,
+  SKIP_CATEGORY: /posh|sexual/i,                                      // never sent: Internal Committee only
+  SKIP_STATUS: /^(DUPLICATE|SPAM|INVALID|WITHDRAWN|REJECTED|TEST)$/i,  // not policy matters
+  FIELDS: ['caseId', 'rev', 'type', 'category', 'title', 'description', 'severity', 'likelihood', 'department',
+           'recommendedDept', 'status', 'occurredOn', 'anonymous', 'reporterGroup'],
+  HEAD: ['Case ID', 'CRUX Policy request', 'Request status', 'Outcome', 'Open in CRUX Policy', 'Note', 'Last sync'],
+};
+
+function install() {
+  uninstall();
+  ScriptApp.newTrigger('PS_sync').timeBased().everyMinutes(PS.EVERY_MINUTES).create();
+  PS_sync();
+}
+function uninstall() {
+  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'PS_sync').forEach(t => ScriptApp.deleteTrigger(t));
+}
+function syncNow() { PS_sync(); }
+
+function PS_sync() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) return;
+  try {
+    const key = PropertiesService.getScriptProperties().getProperty('SYNC_KEY');
+    if (!key) throw new Error('Add the SYNC_KEY script property first (see step 3 at the top of this file).');
+    const ss = SpreadsheetApp.openById(PS.SHEET_ID);
+    const cases = PS_readCases(ss);
+    const sync = PS_syncSheet(ss);
+    const prev = PS_readSync(sync);                       // caseId -> row of PolicySync
+    const now = Utilities.formatDate(new Date(), 'Asia/Kolkata', 'yyyy-MM-dd HH:mm');
+
+    const out = {}, toSend = [];
+    cases.forEach(c => {
+      if (PS.SKIP_CATEGORY.test(String(c.category || ''))) { out[c.caseId] = [c.caseId, '', 'Not sent', 'POSH matters stay with the Internal Committee only', '', '', now]; return; }
+      if (PS.SKIP_STATUS.test(String(c.status || '')) && !(prev[c.caseId] && prev[c.caseId][1])) { out[c.caseId] = [c.caseId, '', 'Not sent', '', '', 'Status ' + c.status, now]; return; }
+      const linked = prev[c.caseId] && prev[c.caseId][1];
+      const send = {};
+      PS.FIELDS.forEach(f => { if (linked && f === 'description') return; send[f] = PS_val(c[f]); });   // a linked case only needs its status refreshed
+      toSend.push(send);
+    });
+
+    for (let i = 0; i < toSend.length; i += 40) {
+      const res = UrlFetchApp.fetch(PS.ENDPOINT, { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+        payload: JSON.stringify({ key, cases: toSend.slice(i, i + 40) }) });
+      const body = JSON.parse(res.getContentText() || '{}');
+      if (res.getResponseCode() !== 200 || !body.ok) throw new Error('CRUX Policy said: ' + (body.error || res.getResponseCode()));
+      body.results.forEach(r => {
+        const note = r.error ? 'Error: ' + r.error : r.changed_after_import ? 'Case was updated in the register after it was sent – check the request' : r.new ? 'Sent today' : '';
+        out[r.caseId] = [r.caseId, r.ref || '', r.status || '', r.outcome || '', r.link ? '=HYPERLINK("' + r.link + '","Open ' + (r.ref || '') + '")' : '', note, now];
+      });
+    }
+    const rows = Object.keys(out).sort().map(k => out[k]);
+    sync.getRange(2, 1, Math.max(sync.getLastRow() - 1, 1), PS.HEAD.length).clearContent();
+    if (rows.length) sync.getRange(2, 1, rows.length, PS.HEAD.length).setValues(rows);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function PS_readCases(ss) {
+  const sh = ss.getSheetByName(PS.CASES_TAB);
+  if (!sh) throw new Error('No "' + PS.CASES_TAB + '" tab in the sheet');
+  const v = sh.getDataRange().getValues();
+  if (v.length < 2) return [];
+  const head = v[0].map(String);
+  return v.slice(1).filter(r => String(r[head.indexOf('caseId')] || '').trim())
+    .map(r => { const o = {}; head.forEach((h, i) => { if (PS.FIELDS.indexOf(h) >= 0) o[h] = r[i]; }); return o; });
+}
+function PS_syncSheet(ss) {
+  let sh = ss.getSheetByName(PS.SYNC_TAB);
+  if (!sh) {
+    sh = ss.insertSheet(PS.SYNC_TAB);
+    sh.getRange(1, 1, 1, PS.HEAD.length).setValues([PS.HEAD]).setFontWeight('bold').setBackground('#1f3b73').setFontColor('#ffffff');
+    sh.setFrozenRows(1); sh.setColumnWidth(4, 320); sh.setColumnWidth(6, 320);
+  }
+  return sh;
+}
+function PS_readSync(sh) {
+  const m = {}; if (sh.getLastRow() < 2) return m;
+  sh.getRange(2, 1, sh.getLastRow() - 1, PS.HEAD.length).getValues().forEach(r => { if (r[0]) m[String(r[0])] = r; });
+  return m;
+}
+function PS_val(x) {
+  if (x instanceof Date) return Utilities.formatDate(x, 'Asia/Kolkata', 'yyyy-MM-dd');
+  return x === null || x === undefined ? '' : String(x);
+}
