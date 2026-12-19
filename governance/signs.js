@@ -22,7 +22,7 @@ async function instruments() {
 const autoVals = (it, p) => { const v = {}; const f = new Set((it.fields || []).map(x => x.k));
   if (f.has('emp_name')) v.emp_name = p.name; if (f.has('ba_rep')) v.ba_rep = p.name; if (f.has('designation') && p.role) v.designation = p.role; return v; };
 function subnav(on) {
-  return `<div class="chips" style="margin:4px 0 12px">${canSign() ? `<a class="chip${on === 'links' ? ' on' : ''}" href="#sign">Sign-off links</a>` : ''}<a class="chip${on === 'print' ? ' on' : ''}" href="#sign/print">Agreements &amp; letters</a></div>`;
+  return `<div class="chips" style="margin:4px 0 12px">${canSign() ? `<a class="chip${on === 'links' ? ' on' : ''}" href="#sign">Sign-off links</a>` : ''}<a class="chip${on === 'print' ? ' on' : ''}" href="#sign/print">Agreements &amp; letters</a><a class="chip" href="claim/" target="_blank" rel="noopener">BA claim calculator ↗</a></div>`;
 }
 
 function vSign(a, b) {
