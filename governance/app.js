@@ -140,14 +140,15 @@ async function poll() {
 function tabs() {
   const t = [['review', 'Review'], ['questions', 'Questions'], ['documents', 'Documents'], ['laws', 'Laws'], ['books', 'Books'], ['changes', 'Changes']];
   if (canReq()) t.push(['requests', 'Requests']);
+  if (typeof canPrint === 'function' && canPrint()) t.push(['sign', 'Sign & print']);
   if (S.me.admin) t.push(['admin', 'People']);
   $('#tabs').innerHTML = t.map(([k, l]) => `<a href="#${k}" class="${S.view === k ? 'on' : ''}">${l}</a>`).join('') + '<a href="training/" title="Interactive induction">Training ↗</a>';
 }
 function route(keep) {
   const h = location.hash.replace(/^#/, '') || 'questions', [v, a, b] = h.split('/');
-  S.view = v; tabs(); if (!(v === 'review' && a)) document.body.classList.remove('wide');
+  S.view = v; tabs(); if (!(v === 'review' && a) && !(v === 'sign' && a === 'print' && b)) document.body.classList.remove('wide');
   const y = keep ? scrollY : 0;
-  const views = { questions: vQuestions, documents: () => a ? vDoc(a) : vDocuments(), books: () => a ? vBook(a, b) : vBooks(), changes: vChanges, admin: vAdmin, requests: () => a ? vRequest(+a) : vRequests(),
+  const views = { questions: vQuestions, documents: () => a ? vDoc(a) : vDocuments(), books: () => a ? vBook(a, b) : vBooks(), changes: vChanges, admin: vAdmin, requests: () => a ? vRequest(+a) : vRequests(), sign: () => vSign(a, b),
     review: () => a ? ASSIST.vReviewDoc(a) : ASSIST.vReview(), laws: () => a ? ASSIST.vLaw(a) : ASSIST.vLaws() };
   (views[v] || vQuestions)();
   if (keep) scrollTo(0, y); else scrollTo(0, 0);
@@ -412,7 +413,9 @@ async function vAdmin() {
    Log a request or complaint → AI checks every current process and suggests what is needed → you comment and choose →
    it drafts every material (circular, emails, document changes, new documents, reply) → one click applies it everywhere. */
 const canReq = () => S.me && (S.me.admin || ['all', 'hr', 'admin'].includes(S.me.dept));
-const KINDS = ['Process change request', 'Complaint', 'Suggestion', 'Incident', 'Query'];
+const KINDS = ['Process change request', 'Issue', 'Risk', 'Feedback', 'Query'];
+const RGROUPS = [['all', 'All'], ['issue', 'Issues'], ['risk', 'Risks'], ['feedback', 'Feedback'], ['change', 'Process changes'], ['query', 'Queries']];
+const rgroup = k => /complain|issue|incident/i.test(k || '') ? 'issue' : /risk/i.test(k || '') ? 'risk' : /suggest|feedback/i.test(k || '') ? 'feedback' : /query|question/i.test(k || '') ? 'query' : 'change';
 const OPT_LABEL = { process_change: 'Change a process', new_process: 'New process / form', circular: 'Circular', email: 'Email notice', project: 'Project for management', no_change: 'No change – reply only' };
 const STEPS = ['Received', 'Analysed', 'Decided', 'Materials ready', 'Applied'];
 const stepOf = st => ({ 'New': 0, 'Analysing': 0, 'Ready to decide': 1, 'Building': 2, 'Ready to apply': 3, 'Applying': 3, 'Done': 4, 'Closed': 4 })[st] ?? 0;
@@ -422,11 +425,13 @@ async function vRequests() {
   let L = []; try { L = await rpc('gq_requests_list', { p_k: S.k }); } catch (e) { $('#main').innerHTML = `<div class="card empty">${E(e.message)}</div>`; return; }
   const open = L.filter(r => !['Done', 'Closed'].includes(r.status));
   $('#main').innerHTML = `<div class="row"><h1 style="flex:1">Requests</h1><button class="btn" id="rnew">+ New request</button></div>
-    <p class="mut">Log a process change request, a complaint or a suggestion. It is checked against every current policy and process, you choose what to do, and everything needed is drafted and applied for you.</p>
+    <p class="mut">Log a process change, an issue, a risk or feedback. It is checked against every current policy and process, you choose what to do, and everything needed is drafted and applied for you.</p>
     <div id="rform"></div>
     <div class="kpis"><div class="kpi"><b>${open.length}</b><span class="mut small">open</span></div><div class="kpi"><b>${L.filter(r => r.status === 'Done').length}</b><span class="mut small">applied</span></div><div class="kpi"><b>${L.length}</b><span class="mut small">all</span></div></div>
-    <div class="card list" style="padding:6px 14px">${L.map(r => `<a class="it" href="#requests/${r.id}"><span class="id">${E(r.ref)}</span><span style="flex:1"><b>${E(r.title)}</b><br><span class="small mut">${E(r.kind)} · ${r.dept === 'admin' ? 'Administration' : 'HR'}${r.raised_by ? ' · from ' + E(r.raised_by) : ''}</span></span>${r.src_ref ? `<span class="tag">${E(r.src_ref)}</span>` : ''}${r.restricted ? '<span class="tag bad" title="Visible to administrators only">confidential</span>' : ''}<span class="tag ${r.status === 'Done' ? 'ok' : r.status === 'Closed' ? '' : 'live'}">${E(r.status)}</span><span class="mut small">${when(r.at)}</span></a>`).join('') || '<div class="empty">No requests yet. Press “New request” to log the first one.</div>'}</div>`;
+    <div class="chips" id="rtabs" style="margin:10px 0">${RGROUPS.map(([g, lb]) => { const n = g === 'all' ? L.length : L.filter(r => rgroup(r.kind) === g).length; return `<button class="chip${(S.reqTab || 'all') === g ? ' on' : ''}" data-g="${g}"${n || g === 'all' ? '' : ' disabled'}>${lb}<span class="n">${n}</span></button>`; }).join('')}</div>
+    <div class="card list" id="rlist" style="padding:6px 14px">${L.filter(r => (S.reqTab || 'all') === 'all' || rgroup(r.kind) === S.reqTab).map(r => `<a class="it" href="#requests/${r.id}"><span class="id">${E(r.ref)}</span><span style="flex:1"><b>${E(r.title)}</b><br><span class="small mut">${E(r.kind)} · ${r.dept === 'admin' ? 'Administration' : 'HR'}${r.raised_by ? ' · from ' + E(r.raised_by) : ''}</span></span>${r.src_ref ? `<span class="tag">${E(r.src_ref)}</span>` : ''}${r.restricted ? '<span class="tag bad" title="Visible to administrators only">confidential</span>' : ''}<span class="tag ${r.status === 'Done' ? 'ok' : r.status === 'Closed' ? '' : 'live'}">${E(r.status)}</span><span class="mut small">${when(r.at)}</span></a>`).join('') || '<div class="empty">No requests yet. Press “New request” to log the first one.</div>'}</div>`;
   $('#rnew').onclick = () => reqForm();
+  $('#rtabs').querySelectorAll('[data-g]').forEach(b => b.onclick = () => { S.reqTab = b.dataset.g; vRequests(); });
 }
 function reqForm() {
   let kind = KINDS[0], dept = S.me.dept === 'admin' ? 'admin' : 'hr';
@@ -548,7 +553,7 @@ async function vRequest(id) {
   const stale = active && (!r.job_at || Date.now() - new Date(r.job_at).getTime() > 180000);
   const busy = active && !stale ? (r.progress || { pct: 2, to: 30, label: 'Starting…', eta_s: 10, at: r.updated_at }) : null;
   const sel = new Set(r.selected || []);
-  let h = `<div class="row noprint"><a href="#requests" class="btn ghost sm">← All requests</a><span class="sp"></span>${r.status !== 'Closed' && r.status !== 'Done' ? '<button class="btn link" id="rclose">Close without action</button>' : ''}</div>
+  let h = `<div class="row noprint"><a href="#requests" class="btn ghost sm">← All requests</a><span class="sp"></span>${['New', 'Ready to decide', 'Ready to apply', 'Closed'].includes(r.status) && (r.analysis || r.error || r.status !== 'New') ? '<button class="btn ghost sm" id="rre" title="Analyse this request again from its text – choices, answers and drafts are cleared">↻ Re-analyse</button>' : ''}${r.status !== 'Closed' && r.status !== 'Done' ? '<button class="btn link" id="rclose">Close without action</button>' : ''}</div>
     <h1>${E(r.ref)} · ${E(r.title)}</h1><p class="small mut">${E(r.kind)} · ${r.dept === 'admin' ? 'Administration' : 'HR'}${r.raised_by ? ' · raised by ' + E(r.raised_by) : ''} · logged by ${E(r.by_name || '')}, ${when(r.at)}</p>
     ${r.src === 'logger' || r.restricted ? `<div class="note row" style="gap:10px;align-items:center"><span style="flex:1">${r.src === 'logger' ? `From the <b>Issue &amp; Risk Logger</b>, case <b>${E(r.src_ref || '')}</b>. The case itself (owner, reminders, reply to the reporter) stays in the register; this request is for the policy and process side only. ` : ''}${r.restricted ? '<b>Confidential</b> – only administrators can see it.' : 'Visible to the HR and Administration offices.'}</span>${S.me.admin ? `<button class="btn ghost sm" id="rconf">${r.restricted ? 'Open to HR &amp; Admin offices' : 'Make confidential'}</button>` : ''}</div>` : ''}
     <div class="steps">${STEPS.map((x, i) => `<div class="st${i < st ? ' done' : i === st ? ' on' : ''}"><i>${i < st ? '✓' : i + 1}</i><span>${x}</span></div>`).join('')}</div>
@@ -609,6 +614,7 @@ async function vRequest(id) {
     if (location.hash === '#requests/' + id) vRequest(id);
   };
   const b1 = $('#ran'); if (b1) b1.onclick = () => run('req_analyse', 'Analysing…');
+  const bre = $('#rre'); if (bre) bre.onclick = () => { if (bre.dataset.sure !== '1') { bre.dataset.sure = '1'; bre.textContent = 'Press again – choices and drafts will be cleared'; return; } run('req_analyse', 'Re-analysing…', { fresh: true }); };
   const br = $('#rresume'); if (br) br.onclick = () => run({ Analysing: 'req_analyse', Building: 'req_build', Applying: 'req_apply' }[r.status], 'Resuming…');
   const b2 = $('#rbuild'); if (b2) b2.onclick = async () => { await save(); if (!$('#main').querySelectorAll('[data-o]:checked').length) return toast('Choose at least one option'); run('req_build', 'Drafting the materials…'); };
   wireQa(r, id); wireChg(r, id);

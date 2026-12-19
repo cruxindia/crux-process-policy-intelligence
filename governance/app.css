@@ -113,3 +113,11 @@ label.ck{display:flex;gap:8px;align-items:flex-start;font-size:14px;margin:6px 0
 .dl{font-size:14px;line-height:1.5;padding:3px 0}.dl del,.chgs+* del,p del{background:#fde8e8;color:#9b1c1c;text-decoration:line-through}.dl ins,p ins{background:#e3f6e8;color:#14532d;text-decoration:none}
 .dl.add{border-left:3px solid #22a35a;padding-left:6px;margin-left:-13px}.dl.rem{border-left:3px solid #d64545;padding-left:6px;margin-left:-13px}
 .chg details{margin-top:6px}.chg .doc.compact{max-height:360px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin-top:6px}
+/* Sign & print */
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px 12px}
+label.fl{display:flex;flex-direction:column;gap:3px;font-size:13px;color:var(--mut);margin:6px 0}label.fl input,label.fl select,label.fl textarea{font-size:14.5px;color:var(--ink)}
+.studio{display:grid;grid-template-columns:minmax(300px,380px) 1fr;gap:16px;align-items:start}
+.sform{position:sticky;top:70px;max-height:calc(100vh - 90px);overflow:auto}
+.sprev iframe{width:100%;height:calc(100vh - 150px);min-height:560px;border:1px solid var(--line);border-radius:12px;background:#e4e8f1}
+@media (max-width:900px){.studio{grid-template-columns:1fr}.sform{position:static;max-height:none}.sprev iframe{height:80vh}}
+@media print{body:has(#recbox) main > :not(#prec){display:none}}
