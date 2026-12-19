@@ -126,13 +126,14 @@ async function vPack(id) {
     <div class="card list" style="padding:6px 14px">${people.map(p => `<div class="it" style="cursor:default"><span style="flex:1"><b>${E(p.name)}</b>${p.role ? ` <span class="small mut">· ${E(p.role)}</span>` : ''}<br><span class="small mut">${p.signed_at ? 'Signed ' + when(p.signed_at) : p.opened_at ? 'Opened ' + when(p.opened_at) : 'Not opened yet'}${p.contact ? ' · ' + E(p.contact) : ''}</span></span>
       ${P.req_training ? `<span class="tag ${p.training && p.training[P.req_training] ? 'ok' : 'warn'}">${p.training && p.training[P.req_training] ? '🎓 passed' : '🎓 pending'}</span>` : ''}<span class="tag ${ST[p.status][1]}">${ST[p.status][0]}</span>
       ${p.status === 'signed' ? `<button class="btn link" data-rec="${p.id}">Record</button>` : p.status !== 'revoked' ? `<button class="btn link" data-cp="${p.id}">Copy link</button><a class="btn link" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(shareText(P, p))}">WhatsApp</a><button class="btn link" data-rv="${p.id}">Revoke</button>` : ''}</div>`).join('') || '<div class="empty mut">No one yet.</div>'}</div>
-    ${live.some(p => p.status !== 'signed') ? '<div class="row"><span class="sp"></span><button class="btn ghost sm" id="pall">Copy all pending links</button></div>' : ''}
+    <div class="row"><span class="sp"></span>${live.some(p => p.status === 'signed') ? '<button class="btn sm" id="pxall">Executed copy – all signatories (PDF)</button>' : ''}${live.some(p => p.status !== 'signed') ? '<button class="btn ghost sm" id="pall">Copy all pending links</button>' : ''}</div>
     <div id="prec"></div>`;
   const byId = Object.fromEntries(people.map(p => [p.id, p]));
   const copy = async t => { try { await navigator.clipboard.writeText(t); toast('Copied'); } catch (e) { toast('Copy is blocked here – select and copy the link'); } };
   $('#main').querySelectorAll('[data-cp]').forEach(b => b.onclick = () => copy(shareText(P, byId[b.dataset.cp])));
   $('#main').querySelectorAll('[data-rv]').forEach(b => b.onclick = async () => { if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Press again'; return; } await rpc('gq_sign_admin', { p_k: S.k, p_action: 'revoke', p_data: { person: +b.dataset.rv } }); vPack(id); });
   $('#main').querySelectorAll('[data-rec]').forEach(b => b.onclick = () => showRecord(+b.dataset.rec));
+  const px = $('#pxall'); if (px) px.onclick = () => executed(live.filter(p => p.status === 'signed').map(p => p.id));
   const pa = $('#pall'); if (pa) pa.onclick = () => copy(live.filter(p => p.status !== 'signed').map(p => shareText(P, p)).join('\n\n'));
   const sb = $('#psupb'); if (sb) sb.onclick = async () => { const by = parseInt(String($('#psup').value).replace(/\D/g, ''), 10); if (!by) return toast('Type the number of the new pack (e.g. 7 for S-0007)');
     if (sb.dataset.sure !== '1') { sb.dataset.sure = '1'; sb.textContent = 'Press again – no new links can be added'; return; }
@@ -169,39 +170,42 @@ function xdoc(spec) {
     if (b.t && !b.t.raci) return `<table class="tb">${b.t.cols ? `<tr>${b.t.cols.map(c => `<th>${xinl(c)}</th>`).join('')}</tr>` : ''}${(b.t.rows || []).map(r => `<tr>${r.map(c => `<td>${xinl(c)}</td>`).join('')}</tr>`).join('')}</table>`;
     return ''; }).join('')).join('');
 }
-async function executed(pid) {
+async function executed(pids) {
   const when = d => new Date(d).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'Asia/Kolkata' }) + ' IST';
-  toast('Preparing the executed copy…');
-  let r; try { r = await rpc('gq_sign_admin', { p_k: S.k, p_action: 'record', p_data: { person: pid, full: true } }); } catch (e) { return toast(e.message, 5000); }
-  if (r.status !== 'signed') return toast('Only a signed record has an executed copy');
-  const ini = (r.sig?.typed || r.name).split(/\s+/).filter(Boolean).map(w => w[0].toUpperCase()).join('.') + '.';
-  const sd = new Date(r.signed_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
-  const acks = r.acks || [], items = r.pack.items || [], tr = r.pack.req_training && r.training ? r.training[r.pack.req_training] : null;
+  pids = [].concat(pids); toast('Preparing the executed copy…');
+  let R; try { R = await Promise.all(pids.map(id => rpc('gq_sign_admin', { p_k: S.k, p_action: 'record', p_data: { person: id, full: true } }))); } catch (e) { return toast(e.message, 5000); }
+  R = R.filter(r => r && r.status === 'signed'); if (!R.length) return toast('Only signed records have an executed copy');
+  const r0 = R[0], items = r0.pack.items || [], multi = R.length > 1;
+  const ini = r => (r.sig?.typed || r.name).split(/\s+/).filter(Boolean).map(w => w[0].toUpperCase()).join('.') + '.';
+  const sdate = r => new Date(r.signed_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
+  const foot = R.map(r => `${ini(r)} ${sdate(r)}`).join(' · ').replace(/"/g, '');
+  const trOf = r => r.pack.req_training && r.training ? r.training[r.pack.req_training] : null;
   const bd = CRUX_INSTR.render({ id: 'x', parties: [] }, {}, { layout: 'plain' }).bodyCss;
-  const docs = items.map((it, n) => `<section class="doc"><div class="dh">Document ${n + 1} of ${items.length} · ${E(it.t === 'doc' ? it.id + ' · version ' + it.version : it.id + (it.version ? ' · version ' + it.version : ''))} · accepted ${E(when(r.signed_at))}</div>
-    ${it.t === 'instr' && it.instr ? CRUX_INSTR.render(it.instr, (r.vals || {})[it.id] || {}, { layout: 'plain', blanks: true }).html : `<div class="ix"><h1>${E(it.title)}</h1>${xdoc(it.spec)}</div>`}</section>`).join('');
+  const docs = items.map((it, n) => `<section class="doc"><div class="dh">Document ${n + 1} of ${items.length} · ${E(it.t === 'doc' ? it.id + ' · version ' + it.version : it.id + (it.version ? ' · version ' + it.version : ''))}${multi && it.t === 'instr' ? ' · filled-in details as for ' + E(r0.name) + ' (each signatory\'s own copy carries their details)' : ''}</div>
+    ${it.t === 'instr' && it.instr ? CRUX_INSTR.render(it.instr, (r0.vals || {})[it.id] || {}, { layout: 'plain', blanks: true }).html : `<div class="ix"><h1>${E(it.title)}</h1>${xdoc(it.spec)}</div>`}</section>`).join('');
   const row = (a, b) => `<tr><th>${a}</th><td>${b}</td></tr>`;
-  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${E(r.pack.ref)} – ${E(r.name)} – executed copy</title><style>
-    @page { size: A4; margin: 20mm 18mm 22mm 22mm;
-      @bottom-left { content: "${E(r.pack.ref)} · ${E(r.name).replace(/"/g, '')} · page " counter(page) " of " counter(pages); font: 7.5pt Arial, sans-serif; color: #555; }
-      @bottom-right { content: "Accepted electronically: ${ini.replace(/"/g, '')} · ${sd}"; font: 7.5pt Arial, sans-serif; color: #555; } }
+  const sigBlock = r => { const acks = r.acks || [], tr = trOf(r); return `<h2 class="c2">${E(r.name)}${r.role ? ' · ' + E(r.role) : ''}</h2>
+    <table class="kv">${row('Typed name', E(r.sig?.typed || ''))}${r.sig?.drawn ? row('Drawn mark', `<img class="sigimg" src="${E(r.sig.drawn)}">`) : ''}${row('Initials on each page', E(ini(r)))}${row('Accepted', E(when(r.signed_at)))}
+      ${r.created_at ? row('Link created', E(when(r.created_at)) + (r.created_by ? ' by ' + E(r.created_by) : '')) : ''}${row('Link opened', r.opened_at ? E(when(r.opened_at)) : '–')}
+      ${items.map((it, n) => row('Confirmed: ' + E(it.title), acks[n]?.at ? E(when(acks[n].at)) + ' (device time)' + (acks[n]?.full ? ' · opened the full text' : '') : '–')).join('')}
+      ${r.pack.req_training ? row('Training before signing', tr ? `${E(TRAIN[r.pack.req_training] || r.pack.req_training)} – passed ${E(tr.score)}/${E(tr.total)} on ${E(when(tr.at))}` : 'Required – no pass recorded') : ''}
+      ${row('Network address', E(r.ip || '–'))}${row('Device', `<span style="font-size:8.5pt">${E(r.ua || '–')}${r.sig?.tz ? ' · ' + E(r.sig.tz) : ''}</span>`)}
+      ${row('Fingerprint (SHA-256)', `<span style="word-break:break-all;font-family:monospace;font-size:8.5pt">${E(r.hash || '')}</span>`)}</table>`; };
+  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${E(r0.pack.ref)} – executed copy</title><style>
+    @page { size: A4; margin: 20mm 18mm 24mm 22mm;
+      @bottom-left { content: "${E(r0.pack.ref)} · page " counter(page) " of " counter(pages); font: 7.5pt Arial, sans-serif; color: #555; }
+      @bottom-right { content: "Accepted electronically: ${foot}"; font: 7.5pt Arial, sans-serif; color: #555; width: 120mm; text-align: right; } }
     body { margin: 0; font: 10.5pt/1.5 "Times New Roman", Georgia, serif; } ${bd}
     .doc { break-before: page; } .dh { font: 8pt Arial, sans-serif; color: #555; border-bottom: .5pt solid #999; padding-bottom: 1.5mm; margin-bottom: 4mm; }
-    .ix h2 { font-size: 10.5pt; } table.kv { width: 100%; border-collapse: collapse; font-size: 9.5pt; margin: 3mm 0 6mm; } table.kv th, table.kv td { border: .5pt solid #444; padding: 1.6mm 2.2mm; text-align: left; vertical-align: top; } table.kv th { width: 32%; background: #f1f1f1; }
-    h1.c { font: 700 15pt Arial, sans-serif; margin: 0 0 2mm; } .note { font: 8.5pt Arial, sans-serif; color: #444; border: .5pt solid #bbb; padding: 2.5mm; margin-top: 5mm; } .sigimg { max-height: 26mm; max-width: 80mm; }
+    table.kv { width: 100%; border-collapse: collapse; font-size: 9.5pt; margin: 3mm 0 6mm; break-inside: auto; } table.kv th, table.kv td { border: .5pt solid #444; padding: 1.6mm 2.2mm; text-align: left; vertical-align: top; } table.kv th { width: 32%; background: #f1f1f1; }
+    h1.c { font: 700 15pt Arial, sans-serif; margin: 0 0 2mm; } h2.c2 { font: 700 11pt Arial, sans-serif; margin: 6mm 0 1mm; } .note { font: 8.5pt Arial, sans-serif; color: #444; border: .5pt solid #bbb; padding: 2.5mm; margin-top: 5mm; } .sigimg { max-height: 26mm; max-width: 80mm; }
   </style></head><body>
   <section><h1 class="c">Executed copy – electronic acceptance record</h1><p>${E(CRUX_INSTR.CO.name)} · CIN ${E(CRUX_INSTR.CO.cin)}</p>
-    <table class="kv">${row('Reference', E(r.pack.ref))}${row('Pack', E(r.pack.title))}${row('Signatory', E(r.name) + (r.role ? ' · ' + E(r.role) : ''))}${row('Status', 'Fully executed by this signatory on ' + E(when(r.signed_at)))}
-      ${row('Documents', items.map((it, n) => `${n + 1}. ${E(it.title)} – ${E(it.t === 'doc' ? it.id + ' v' + it.version : it.id + (it.version ? ' v' + it.version : ''))}`).join('<br>'))}
-      ${r.pack.req_training ? row('Training before signing', tr ? `${E(TRAIN[r.pack.req_training] || r.pack.req_training)} – passed ${E(tr.score)}/${E(tr.total)} on ${E(when(tr.at))}` : 'Required – no pass recorded') : ''}
-      ${row('Fingerprint (SHA-256 of the frozen documents, filled-in values, typed name and time)', `<span style="word-break:break-all;font-family:monospace;font-size:8.5pt">${E(r.hash || '')}</span>`)}</table>
-    <div class="note">This copy is generated from the record frozen at the time of acceptance; the fingerprint lets anyone check that it has not changed. The acceptance is an electronic click-wrap acceptance (Information Technology Act, 2000, section 10A) with typed name${r.sig?.drawn ? ' and a drawn mark' : ''}. It is not a digital or electronic signature under the Second Schedule of that Act. Documents that must be stamped or signed in ink (for example the Business Associate Agreement and the Deed of Indemnity) are executed on paper; this record does not replace that.</div></section>
+    <table class="kv">${row('Reference', E(r0.pack.ref))}${row('Pack', E(r0.pack.title))}${row('Signatories in this copy', R.map(r => `${E(r.name)}${r.role ? ' · ' + E(r.role) : ''} – ${E(when(r.signed_at))}`).join('<br>'))}
+      ${row('Documents', items.map((it, n) => `${n + 1}. ${E(it.title)} – ${E(it.t === 'doc' ? it.id + ' v' + it.version : it.id + (it.version ? ' v' + it.version : ''))}`).join('<br>'))}</table>
+    <div class="note">Generated from the records frozen at the time of acceptance; each signatory's fingerprint (signature pages) lets anyone check that nothing has changed. Each acceptance is an electronic click-wrap acceptance (Information Technology Act, 2000, section 10A) with a typed name and, where given, a drawn mark. It is not a digital or electronic signature under the Second Schedule of that Act. Instruments that must be stamped or signed in ink (for example the Business Associate Agreement and the Deed of Indemnity) are executed on paper; this record does not replace that.</div></section>
   ${docs}
-  <section class="doc"><h1 class="c">Signature page</h1><table class="kv">${row('Typed name', E(r.sig?.typed || ''))}${r.sig?.drawn ? row('Drawn mark', `<img class="sigimg" src="${E(r.sig.drawn)}">`) : ''}${row('Initials used on each page', E(ini))}${row('Date and time', E(when(r.signed_at)))}
-    ${row('Declaration', 'I confirm that I have read and understood the documents listed, that I had the opportunity to ask questions, and that I agree to follow them. I accept them electronically.')}</table>
-    <h1 class="c" style="margin-top:8mm">Audit trail</h1><table class="kv">${r.created_at ? row('Link created', E(when(r.created_at)) + (r.created_by ? ' by ' + E(r.created_by) : '')) : ''}${row('Link opened', r.opened_at ? E(when(r.opened_at)) : '–')}
-      ${items.map((it, n) => row('Confirmed: ' + E(it.title), (acks[n]?.at ? E(when(acks[n].at)) + ' (device time)' : '–') + (acks[n]?.full ? ' · opened the full text' : ''))).join('')}
-      ${tr ? row('Training passed', E(when(tr.at)) + ` · ${E(tr.score)}/${E(tr.total)}`) : ''}${row('Signed', E(when(r.signed_at)))}${row('Network address', E(r.ip || '–'))}${row('Device', `<span style="font-size:8.5pt">${E(r.ua || '–')}${r.sig?.tz ? ' · ' + E(r.sig.tz) : ''}</span>`)}</table></section>
+  <section class="doc"><h1 class="c">Signature pages and audit trail</h1>${R.map(sigBlock).join('')}</section>
   <script>window.PagedConfig={after:function(){setTimeout(function(){window.print()},300)}}<\/script><script src="${PAGED}"><\/script></body></html>`;
   let f = document.getElementById('xprintf'); if (f) f.remove(); f = document.createElement('iframe'); f.id = 'xprintf'; f.style.cssText = 'position:fixed;right:0;bottom:0;width:10px;height:10px;border:0;opacity:0'; document.body.appendChild(f); f.srcdoc = html;
 }
