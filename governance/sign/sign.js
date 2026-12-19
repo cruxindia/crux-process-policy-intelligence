@@ -40,12 +40,15 @@ async function boot() {
 
 function steps(cur) { return `<div class="steps">${items().map((_, n) => `<i class="${S.acks[n] ? 'done' : n === cur ? 'on' : ''}"></i>`).join('')}<i class="${cur === items().length ? 'on' : ''}"></i></div>`; }
 
+const TRN = { ba: 'Business Associates – from invoice to payout', induction: 'One Crux – the induction' };
+const trained = () => !S.P.req_training || (S.P.training && S.P.training[S.P.req_training]);
+const trainCard = () => S.P.req_training ? `<div class="card" style="border-left:4px solid ${trained() ? '#2fbf71' : '#b26a00'}"><b>${trained() ? '✓ Training complete' : 'Step 1 – complete the training'}</b><p class="small">${E(TRN[S.P.req_training] || S.P.req_training)}${trained() ? ` · passed ${E(new Date(S.P.training[S.P.req_training].at).toLocaleDateString('en-IN'))}` : ' – about 15 minutes, with a short assessment. You can sign only after passing it.'}</p>${trained() ? '' : `<a class="btn" href="../training/?course=${encodeURIComponent(S.P.req_training)}&s=${S.t}">Start the training →</a>`}</div>` : '';
 function welcome() {
   const total = items().reduce((a, it) => a + minutes(it), 0);
   app(`<div class="card"><p class="mut small">${E(S.P.ref)}</p><h1>Hello ${E(S.P.name)},</h1>
     <p>${S.P.intro ? E(S.P.intro).replace(/\n/g, '<br>') : 'Crux has shared these documents with you. Please read each one, confirm it, and sign once at the end.'}</p>
     <ul class="list">${items().map((it, n) => `<li><span class="ix ${S.acks[n] ? 'ok' : ''}">${S.acks[n] ? '✓' : n + 1}</span><span><b>${E(it.title)}</b><br><span class="mut small">${it.t === 'doc' ? `${E(it.id)} · version ${E(it.version)} · about ${minutes(it)} min` : 'For your acceptance'}</span></span></li>`).join('')}</ul>
-    <p class="mut small">About ${total} minutes. You can stop and come back to this link; your ticks are kept on this device.</p></div>
+    <p class="mut small">About ${total} minutes. You can stop and come back to this link; your ticks are kept on this device.</p></div>${trainCard()}
     <div class="bar"><button class="btn" id="go">${S.acks.some(Boolean) ? 'Continue' : 'Start reading'}</button></div>`);
   $('#go').onclick = () => show(Math.max(0, S.acks.findIndex(a => !a) === -1 ? items().length : S.acks.findIndex(a => !a)));
 }
@@ -78,6 +81,7 @@ function show(i) {
 
 function sign() {
   const miss = items().findIndex((_, n) => !S.acks[n]); if (miss >= 0) return show(miss);
+  if (!trained()) { toast('Please complete the training first'); return welcome(); }
   app(`${steps(items().length)}<div class="card"><h1>Sign</h1>
     <p>You confirmed:</p><ul class="list">${items().map(it => `<li><span class="ix ok">✓</span><span>${E(it.title)}${it.t === 'doc' ? ` <span class="tag">v${E(it.version)}</span>` : ''}</span></li>`).join('')}</ul>
     <div class="decl">I confirm that I have read and understood the documents listed above, that I had the opportunity to ask questions about them, and that I agree to follow them. I agree to accept them electronically, and I understand that my acceptance below is recorded with the date, time and the exact versions shown, and has the same effect as my signature on paper.</div>

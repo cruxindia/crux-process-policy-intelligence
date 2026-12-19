@@ -8,13 +8,13 @@
     gst: 18,                // GST rate on Crux's invoice, %
     tds: 2,                 // TDS the client / bank deducts, % of taxable value (as actually deducted; 0 if none)
     windowDays: 60,         // recovery window
-    clock: 'invoice',       // when the window starts: invoice | due | submission   (DECISION PENDING)
+    clock: 'invoice',       // when the window starts: invoice | due | submission   (DECIDED 19-Dec-2026: invoice date; ratification pending)
     dueDays: 0,             // days after invoice date when 'due' is used
-    basis: 'taxable',       // what the share is applied on: taxable | credit_net | credit_gross   (DECISION PENDING)
+    basis: 'credit_net',    // what the share is applied on: taxable | credit_net | credit_gross   (DECIDED 19-Dec-2026: bank credit with GST removed; ratification pending)
     gstMethod: 'proportion',// GST exposure on the unpaid part: proportion of invoice GST (Finance to confirm)
     fixed: [{ label: 'Gross monthly salary / remuneration', amt: 45000, inc: true }, { label: 'Employer PF contribution', amt: 5000, inc: true }],
     other: [],              // other contractually permitted adjustments [{label, amt}]
-    incTds: 0               // TDS on the incentive payment, % (depends on how the BA is paid – see notes)
+    incTds: 0               // incentive paid through payroll (decided 19-Dec-2026): TDS is worked out with salary under s.192 – not a flat %; field kept for illustration only
   };
   const DAY = 86400000;
   const d = s => { const t = Date.parse(s); return isNaN(t) ? null : t; };

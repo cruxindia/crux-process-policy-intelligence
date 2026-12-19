@@ -2,11 +2,12 @@
    nothing company-internal is stored in this public repository. */
 'use strict';
 const SUPA = 'https://pahzxpileudulljgaciw.supabase.co', PUB = 'sb_publishable_L2ykSIC91lAxg1Verk-8yQ_rP9-p80F';
-const T = { code: '', k: '', C: null, me: null, prog: {}, score: 0, total: 0, voice: false };
+const T = { code: '', k: '', base: null, C: null, cid: 'induction', me: null, prog: {}, score: 0, total: 0, voice: false, sign: '' };
 const $ = (s, el = document) => el.querySelector(s);
 const E = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const app = () => $('#app');
-const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('crux_tr_' + k)) ?? d; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem('crux_tr_' + k, JSON.stringify(v)); } catch (e) {} } };
+const NS = k => 'crux_tr_' + (['prog', 'score', 'recorded', 'final'].includes(k) && T.cid !== 'induction' ? T.cid + '_' : '') + (T.sign && ['prog', 'score', 'recorded', 'final'].includes(k) ? T.sign.slice(0, 8) + '_' : '') + k;
+const store = { get(k, d) { try { return JSON.parse(localStorage.getItem(NS(k))) ?? d; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem(NS(k), JSON.stringify(v)); } catch (e) {} } };
 function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2400); }
 async function rpc(fn, body) {
   const r = await fetch(`${SUPA}/rest/v1/rpc/${fn}`, { method: 'POST', headers: { apikey: PUB, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -23,21 +24,33 @@ async function boot() {
   const u = new URL(location.href);
   T.k = u.searchParams.get('k') || (() => { try { return localStorage.getItem('crux_k') || ''; } catch (e) { return ''; } })();
   T.code = u.searchParams.get('code') || store.get('code', '');
-  if (u.searchParams.has('k') || u.searchParams.has('code')) { if (u.searchParams.get('k')) try { localStorage.setItem('crux_k', T.k); } catch (e) {} history.replaceState(null, '', u.pathname); }
-  T.prog = store.get('prog', {}); T.voice = store.get('voice', false);
-  if (T.k || T.code) { try { await load(); return home(); } catch (e) { return gate(e.message); } }
+  T.want = u.searchParams.get('course') || '';
+  if (u.searchParams.get('s')) { T.sign = u.searchParams.get('s'); T.k = T.sign; T.code = ''; }   // opened from a sign-off link: that link is the key
+  if (u.searchParams.has('k') || u.searchParams.has('code') || u.searchParams.has('s')) { if (u.searchParams.get('k')) try { localStorage.setItem('crux_k', T.k); } catch (e) {} history.replaceState(null, '', u.pathname); }
+  T.voice = store.get('voice', false);
+  if (T.k || T.code) { try { await load(); return start(); } catch (e) { return gate(e.message); } }
   gate();
 }
 async function load() {
   const r = await rpc('gq_training', { p_code: T.code || null, p_k: T.k || null });
   if (!r || !r.content) throw new Error('The training is not available yet.');
-  T.C = r.content; T.me = r.me; if (T.code) store.set('code', T.code);
+  T.base = r.content; T.me = r.me; if (T.code && !T.sign) store.set('code', T.code);
+}
+function courses() { const b = T.base; return [Object.assign({ id: 'induction', short: 'Induction' }, b, { courses: undefined })].concat(b.courses || []); }
+function pick(id) { const c = courses().find(x => x.id === id) || courses()[0]; T.cid = c.id; T.C = c; T.prog = store.get('prog', {}); const sc = store.get('score', [0, 0]); T.score = sc[0]; T.total = sc[1]; home(); }
+function start() {
+  const all = courses();
+  if (T.want && all.some(c => c.id === T.want)) return pick(T.want);
+  if (all.length === 1) return pick(all[0].id);
+  app().innerHTML = `<div class="center"><div class="gate" style="max-width:520px"><img src="logo.png" class="brandlogo" alt="CRUX"><h1>Crux training</h1><p style="color:#5b6478;margin:0 0 10px">Choose a course.</p>
+    ${all.map(c => `<button class="btn${c.id === 'induction' ? '' : ' ghost'} course" data-c="${E(c.id)}" style="width:100%;margin:6px 0;text-align:left;${c.id === 'induction' ? '' : 'color:#1f3b73;border:1.5px solid #1f3b73'}"><b>${E(c.title)}</b><br><small style="font-weight:400">${c.chapters.length} chapters${c.final ? ' · final assessment' : ''}</small></button>`).join('')}</div></div>`;
+  app().querySelectorAll('.course').forEach(b => b.onclick = () => pick(b.dataset.c));
 }
 function gate(msg) {
   app().innerHTML = `<div class="center"><div class="gate"><img src="logo.png" class="brandlogo" alt="CRUX – You can bank on us"><h1>One Crux</h1><p style="color:#5b6478;margin:0">Your 15-minute induction – watch, tap, play.</p>
     <input id="code" placeholder="TRAINING CODE" autocomplete="off" value="${E(T.code)}"><button class="btn" id="go" style="width:100%">Start</button>
     <p style="font-size:13px;color:#a8322d;min-height:18px">${E(msg || '')}</p><p style="font-size:12.5px;color:#5b6478">HR gives you the training code.</p></div></div>`;
-  const go = async () => { T.code = $('#code').value.trim().toUpperCase(); if (!T.code) return; $('#go').disabled = true; try { await load(); home(); } catch (e) { gate(e.message); } };
+  const go = async () => { T.code = $('#code').value.trim().toUpperCase(); if (!T.code) return; $('#go').disabled = true; try { await load(); start(); } catch (e) { gate(e.message); } };
   $('#go').onclick = go; $('#code').onkeydown = e => { if (e.key === 'Enter') go(); }; $('#code').focus();
 }
 
@@ -49,13 +62,14 @@ function home() {
   app().innerHTML = `<div class="home"><header><span class="logowhite"><img src="logo.png" alt="CRUX"></span><div><h1>${E(T.C.title)}</h1><p>${E(T.C.intro)}</p></div>
     <div class="ring"><svg width="74" height="74"><circle cx="37" cy="37" r="${R}" stroke="#ffffff26" stroke-width="7" fill="none"/><circle cx="37" cy="37" r="${R}" stroke="#2fbf71" stroke-width="7" fill="none" stroke-linecap="round" stroke-dasharray="${L}" stroke-dashoffset="${L * (1 - pct)}" style="transition:stroke-dashoffset 1s"/></svg><b>${done}/${ch.length}</b></div></header>
     <div class="top-actions">${next >= 0 ? `<button class="btn" style="--c:#c8102e" id="cont">${done ? 'Continue' : 'Start'} ▶</button>` : `<button class="btn" style="--c:#2fbf71" id="cert">🎓 Get my certificate</button>`}
-      <button class="btn ghost" id="voice">${T.voice ? '🔊 Narration on' : '🔈 Narration off'}</button>${done ? '<button class="btn ghost" id="reset">↺ Start over</button>' : ''}</div>
+      <button class="btn ghost" id="voice">${T.voice ? '🔊 Narration on' : '🔈 Narration off'}</button>${done ? '<button class="btn ghost" id="reset">↺ Start over</button>' : ''}${courses().length > 1 && !T.sign ? '<button class="btn ghost" id="sw">☰ Courses</button>' : ''}</div>
     <div class="path">${ch.map((c, i) => `<button class="tile${T.prog[c.id] ? ' done' : ''}${i > 0 && !T.prog[ch[i - 1].id] && !T.prog[c.id] && i !== next ? ' lock' : ''}" data-i="${i}" style="animation-delay:${i * 60}ms"><span class="st">${T.prog[c.id] ? '✓' : i + 1}</span><span class="ic">${c.icon}</span><b>${E(c.title)}</b><small>${c.scenes.length} scenes · ${c.check.length} quick ${c.check.length > 1 ? 'checks' : 'check'}</small></button>`).join('')}</div></div>`;
   app().querySelectorAll('.tile').forEach(b => b.onclick = () => play(+b.dataset.i, 0));
   const c = $('#cont'); if (c) c.onclick = () => play(next, 0);
   const ce = $('#cert'); if (ce) ce.onclick = cert;
   $('#voice').onclick = () => { T.voice = !T.voice; store.set('voice', T.voice); if (T.voice) speak('Narration is on.'); home(); };
-  const rs = $('#reset'); if (rs) rs.onclick = () => { if (rs.dataset.s !== '1') { rs.dataset.s = '1'; rs.textContent = 'Press again to start over'; return; } T.prog = {}; store.set('prog', {}); home(); };
+  const sw = $('#sw'); if (sw) sw.onclick = () => { T.want = ''; start(); };
+  const rs = $('#reset'); if (rs) rs.onclick = () => { if (rs.dataset.s !== '1') { rs.dataset.s = '1'; rs.textContent = 'Press again to start over'; return; } T.prog = {}; store.set('prog', {}); store.set('score', [0, 0]); store.set('final', null); T.score = 0; T.total = 0; home(); };
 }
 
 /* ---------------- player ---------------- */
@@ -84,7 +98,7 @@ function interlude(ci) {
     <div style="display:flex;gap:10px;justify-content:center;margin-top:16px"><button class="btn light" id="h">All chapters</button><button class="btn" style="--c:${n.color}" id="n">Next chapter ▶</button></div></div></div>`;
   $('#h').onclick = home; $('#n').onclick = () => play(ci + 1, 0); speak(`${c.title}, done. Next: ${n.title}.`);
 }
-function quiz(q, ctx) {
+function quiz(q, ctx, cb) {
   ctx.gate('Pick an answer'); ctx.next.textContent = 'Next →';
   const order = q.options.map((o, i) => i);
   $('#art').innerHTML = `<div class="quiz"><h2>${E(q.q)}</h2>${order.map(i => `<button class="o" data-i="${i}">${E(q.options[i])}</button>`).join('')}<div id="why"></div></div>`;
@@ -92,7 +106,7 @@ function quiz(q, ctx) {
   let first = true;
   $('#art').querySelectorAll('.o').forEach(b => b.onclick = () => {
     const ok = +b.dataset.i === q.a;
-    if (first) { T.total++; if (ok) T.score++; first = false; store.set('score', [T.score, T.total]); }
+    if (first) { if (cb) cb(ok); else { T.total++; if (ok) T.score++; store.set('score', [T.score, T.total]); } first = false; }
     b.classList.add(ok ? 'ok' : 'bad'); if (!ok) { b.classList.add('shake'); } else { burst(18); }
     $('#art').querySelectorAll('.o').forEach(x => { if (+x.dataset.i === q.a) x.classList.add('ok'); x.disabled = true; });
     $('#why').innerHTML = `<div class="why"><b>${ok ? 'Right!' : 'Not quite.'}</b> ${E(q.why)}</div>`; speak((ok ? 'Right. ' : 'Not quite. ') + q.why); ctx.open();
@@ -102,6 +116,18 @@ function quiz(q, ctx) {
 /* ---------------- scenes ---------------- */
 const ART = {
   none(el) { el.innerHTML = ''; },
+  claim(el, d) {   // interactive: approved bank credit → share → indicative incentive (same rule as the claim calculator)
+    const v = { credit: d.credit, share: d.share, fixed: d.fixed }, R = n => '₹' + Math.round(n).toLocaleString('en-IN');
+    const sl = (k, lab, min, max, st) => `<label style="display:block;margin:6px 0;font-size:14px">${lab} <b id="v_${k}"></b><input type="range" min="${min}" max="${max}" step="${st}" value="${v[k]}" data-k="${k}" style="width:100%"></label>`;
+    el.innerHTML = `<div style="max-width:440px;margin:auto;text-align:left">${sl('credit', 'Approved bank credit (GST included)', 0, 400000, 1000)}${sl('share', 'Your share %', 40, 90, 1)}${sl('fixed', 'Fixed amount set off', 0, 150000, 1000)}<table id="ct" style="width:100%;border-collapse:collapse;margin-top:8px;font-size:15px"></table></div>`;
+    const draw = () => {
+      const base = v.credit * 100 / (100 + d.gst), gs = base * v.share / 100, net = gs - v.fixed;
+      $('#v_credit', el).textContent = R(v.credit); $('#v_share', el).textContent = v.share + '%'; $('#v_fixed', el).textContent = R(v.fixed);
+      $('#ct', el).innerHTML = [['GST removed (' + d.gst + '%)', '– ' + R(v.credit - base)], ['Eligible collection', R(base)], ['Gross share (' + v.share + '%)', R(gs)], ['Less fixed amount', '– ' + R(v.fixed)], [net >= 0 ? 'Indicative incentive' : 'No incentive this month', net >= 0 ? R(net) : 'shortfall ' + R(-net)]]
+        .map((r, i) => `<tr style="${i === 4 ? 'font-weight:700;border-top:2px solid var(--c)' : ''}"><td style="padding:5px 0">${r[0]}</td><td style="text-align:right">${r[1]}</td></tr>`).join('');
+    };
+    el.querySelectorAll('input').forEach(i => i.oninput = () => { v[i.dataset.k] = +i.value; draw(); }); draw();
+  },
   india(el, d) {
     const X = lon => (lon - 68) / 29 * 400 + 20, Y = lat => (37 - lat) / 29 * 440 + 10, ho = d.cities.find(c => c[3]);
     el.innerHTML = `<div class="big-year">2005<small>serving India’s lenders since</small></div><svg class="india" viewBox="0 0 440 460">
@@ -226,14 +252,42 @@ function burst(n = 40) {
 }
 
 /* ---------------- certificate ---------------- */
+/* ---------------- final assessment (courses with a pass mark) ---------------- */
+function finalTest() {
+  const F = T.C.final, qs = F.qs.map((q, i) => ({ q, i })).sort(() => Math.random() - .5); let n = 0, right = 0;
+  const step = () => {
+    if (n >= qs.length) {
+      const pct = Math.round(right / qs.length * 100), passed = pct >= F.pass, prev = store.get('final', null) || { tries: 0 };
+      store.set('final', { right, total: qs.length, pct, passed, tries: prev.tries + 1, best: Math.max(prev.best || 0, pct) });
+      if (passed) { burst(60); return cert(); }
+      app().innerHTML = `<div class="center"><div class="cert"><div style="font-size:40px">📘</div><h1>${right} of ${qs.length} – ${pct}%</h1><p>You need ${F.pass}% to pass. Look again at the explanations and try once more – there is no limit on attempts.</p>
+        <div style="display:flex;gap:10px;justify-content:center"><button class="btn light" id="h">Chapters</button><button class="btn" id="re">Retry the assessment</button></div></div></div>`;
+      $('#h').onclick = home; $('#re').onclick = finalTest; return;
+    }
+    const { q } = qs[n];
+    app().innerHTML = `<div class="player" style="--c:#1f3b73"><div class="ph"><button id="home" title="All chapters">✕</button><b>🎯 Final assessment · ${n + 1} of ${qs.length}</b><span></span></div>
+      <div class="stage"><div class="art" id="art"></div><div class="nav"><span class="sp hint" id="hint"></span><button class="btn" id="next" disabled>Next →</button></div></div></div>`;
+    $('#home').onclick = home;
+    const next = $('#next');
+    quiz(q, { next, hint: t => $('#hint').textContent = t, gate: t => { next.disabled = true; $('#hint').textContent = t || ''; }, open: () => { next.disabled = false; $('#hint').textContent = ''; } }, ok => { if (ok) right++; });
+    next.onclick = () => { n++; step(); };
+  };
+  step();
+}
 function cert() {
   const all = T.C.chapters.every(c => T.prog[c.id]); if (!all) return home();
-  const [sc, tt] = store.get('score', [T.score, T.total]), name = T.me?.name || store.get('name', '');
+  const fin = store.get('final', null);
+  if (T.C.final && !(fin && fin.passed)) {
+    app().innerHTML = `<div class="center"><div class="cert"><div style="font-size:40px">🎯</div><h1>Final assessment</h1><p>${T.C.final.qs.length} questions. You need ${T.C.final.pass}% to pass and can retry as often as you need.</p>${fin ? `<p class="mut">Last attempt: ${fin.pct}% (${fin.tries} attempt${fin.tries > 1 ? 's' : ''})</p>` : ''}
+      <div style="display:flex;gap:10px;justify-content:center"><button class="btn light" id="h">Back</button><button class="btn" id="go">Start</button></div></div></div>`;
+    $('#h').onclick = home; $('#go').onclick = finalTest; return;
+  }
+  const [sc, tt] = fin && T.C.final ? [fin.right, fin.total] : store.get('score', [T.score, T.total]), name = T.me?.name || store.get('name', '');
   const rec = store.get('recorded', null);
   app().innerHTML = `<div class="center"><div class="cert"><img src="logo.png" class="brandlogo" alt="CRUX"><div style="font-size:40px">🎓</div><div style="letter-spacing:2px;font-size:11.5px;color:#5b6478">CRUX RISK MANAGEMENT PRIVATE LIMITED · CIN U74999MH2015PTC271164</div><h1>Certificate of completion</h1>
-    ${rec ? `<p>This is to certify that</p><div class="nm">${E(rec.name)}</div><p>has completed <b>One Crux – the induction</b><br>${E(rec.branch || '')}</p><p style="color:#5b6478;font-size:14px">Quick checks: ${sc} of ${tt} right first time · ${new Date(rec.at).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })}</p>
-      <p style="font-size:13px;color:#5b6478">${E(T.C.outro)}</p><div class="noprint" style="display:flex;gap:10px;justify-content:center;margin-top:14px"><button class="btn light" id="h">Back</button><button class="btn" onclick="print()">Print / save PDF</button></div>`
-    : `<p>Well done – all eight chapters complete. Enter your details for your certificate. HR receives a record that you finished.</p>
+    ${rec ? `<p>This is to certify that</p><div class="nm">${E(rec.name)}</div><p>has completed <b>${E(T.C.title)}</b><br>${E(rec.branch || '')}</p><p style="color:#5b6478;font-size:14px">${T.C.final ? 'Final assessment' : 'Quick checks'}: ${sc} of ${tt} right${T.C.final ? '' : ' first time'} · ${new Date(rec.at).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })}</p>
+      <p style="font-size:13px;color:#5b6478">${E(T.C.outro)}</p><div class="noprint" style="display:flex;gap:10px;justify-content:center;margin-top:14px"><button class="btn light" id="h">Back</button><button class="btn" onclick="print()">Print / save PDF</button>${T.sign ? `<a class="btn" style="--c:#2fbf71" href="../sign/#t=${E(T.sign)}">Continue to sign-off →</a>` : ''}</div>`
+    : `<p>Well done – all ${T.C.chapters.length} chapters complete${T.C.final ? ' and the final assessment passed' : ''}. Enter your details for your certificate. HR receives a record that you finished.</p>
       <input id="nm" placeholder="Your full name" value="${E(name)}"><input id="br" placeholder="Branch / department">
       <div style="display:flex;gap:10px;justify-content:center;margin-top:10px"><button class="btn light" id="h">Back</button><button class="btn" id="sv">Get certificate</button></div>`}
     <p style="font-size:11px;color:#9aa3b5;margin-top:14px">Based on ${E(T.C.sources)}</p></div></div>`;
@@ -242,7 +296,7 @@ function cert() {
   const sv = $('#sv'); if (sv) sv.onclick = async () => {
     const n = $('#nm').value.trim(), b = $('#br').value.trim(); if (n.length < 2) return toast('Enter your name');
     sv.disabled = true;
-    try { const r = await rpc('gq_training_done', { p_code: T.code || null, p_k: T.k || null, p_name: n, p_branch: b, p_score: sc, p_total: tt }); store.set('name', n); store.set('recorded', { name: n, branch: b, at: r.at }); cert(); }
+    try { const r = await rpc('gq_training_done', { p_code: T.code || null, p_k: T.k || null, p_name: n, p_branch: b, p_score: sc, p_total: tt, p_course: T.cid, p_passed: true }); store.set('name', n); store.set('recorded', { name: n, branch: b, at: r.at }); cert(); }
     catch (e) { toast(e.message); sv.disabled = false; }
   };
 }

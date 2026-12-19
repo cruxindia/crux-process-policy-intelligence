@@ -1,5 +1,5 @@
 /* CRUX – interactive explainer of the Business Associate claim cycle. All figures are entered here; nothing is stored or sent.
-   The calculation itself is engine.js (tested on scenarios A–F). Rules not yet fixed by management are marked "decision pending". */
+   The calculation itself is engine.js (tested on scenarios A–F). Rules decided on 19-Dec-2026 (invoice-date clock, bank credit with GST removed, claim by the 5th / pay on the 15th, fixed amount through payroll) are defaults; the rest are marked "decision pending". */
 'use strict';
 const $ = (s, el = document) => el.querySelector(s);
 const E = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -23,7 +23,7 @@ const BASIS = { taxable: 'Taxable value of reconciled receipts (GST removed, cli
 const CLOCK = { invoice: 'Invoice date', due: 'Invoice due date', submission: 'Date the invoice was submitted to the bank' };
 const SCEN_NOTE = {
   A: 'A ₹1,00,000 invoice (₹1,18,000 with GST) is paid in full and approved by Accounts. 80% of ₹1,00,000 is ₹80,000; after the ₹50,000 fixed cost the indicative incentive is ₹30,000.',
-  B: 'The bank deducts 2% TDS and pays ₹1,16,000. The invoice is still settled in full: ₹2,000 is TDS that Crux claims as a tax credit, not an unpaid balance. Try switching the basis to “bank credit” to see why the basis must be decided.',
+  B: 'The bank deducts 2% TDS and pays ₹1,16,000. The invoice is still settled in full: ₹2,000 is TDS that Crux claims as a tax credit, not an unpaid balance. On the decided basis (bank credit with GST removed) the share is worked out on ₹98,305, not ₹1,00,000, so the indicative incentive is ₹28,644 – the BA does not share in the ₹2,000 TDS credit. Switch the basis to see the difference.',
   C: 'Nothing is collected and the 60-day window ends on 3 Feb. The GST on the unpaid amount (₹18,000) is recorded as a GST adjustment – kept separately, reversible, not income and not a penalty.',
   D: 'In March the bank pays the full ₹1,18,000 and Accounts approves the mapping. The ₹18,000 GST adjustment recovered in February is released back to the BA – and is not recovered again.',
   E: 'In March only half (₹59,000) is collected and approved. Only half the GST adjustment (₹9,000) is released; ₹9,000 stays held until the rest is collected.',
@@ -43,9 +43,9 @@ function render() {
       <h2>1 · The BA's agreement <span class="tag">per BA</span></h2>
       <div class="card edit"><div class="grid">
         ${num('share', 'Revenue share to the BA (%)')}${num('gst', 'GST on Crux’s invoice (%)')}${num('tds', 'TDS deducted by the bank (%)')}${num('windowDays', 'Recovery window (days)')}
-        <label class="f">60 days counted from <span class="tag warn">decision pending</span><select data-p="clock">${Object.entries(CLOCK).map(([k, v]) => `<option value="${k}"${S.p.clock === k ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
+        <label class="f">60 days counted from <span class="tag">decided 19-Dec · ratification pending</span><select data-p="clock">${Object.entries(CLOCK).map(([k, v]) => `<option value="${k}"${S.p.clock === k ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
         ${S.p.clock === 'due' ? num('dueDays', 'Due after (days)') : ''}
-        <label class="f" style="grid-column:1/-1">Share is worked out on <span class="tag warn">decision pending</span><select data-p="basis">${Object.entries(BASIS).map(([k, v]) => `<option value="${k}"${S.p.basis === k ? ' selected' : ''}>${v}</option>`).join('')}</select></label></div>
+        <label class="f" style="grid-column:1/-1">Share is worked out on <span class="tag">decided 19-Dec · ratification pending</span><select data-p="basis">${Object.entries(BASIS).map(([k, v]) => `<option value="${k}"${S.p.basis === k ? ' selected' : ''}>${v}</option>`).join('')}</select></label></div>
         <h3 style="margin-top:14px">Monthly fixed cost deducted from the share <span class="tag warn">confirm the components</span></h3>
         <table class="t">${S.p.fixed.map((x, i) => `<tr><td><input data-fx="${i}" data-k="label" value="${E(x.label)}"></td><td style="width:120px"><input data-fx="${i}" data-k="amt" inputmode="numeric" value="${E(x.amt)}"></td><td style="width:110px" class="small"><label><input type="checkbox" data-fx="${i}" data-k="inc" ${x.inc ? 'checked' : ''} style="width:auto"> deduct</label></td><td style="width:30px"><button class="btn link" data-fxdel="${i}">✕</button></td></tr>`).join('')}</table>
         <button class="btn link" id="fxadd">+ component</button>
@@ -53,7 +53,7 @@ function render() {
         <h3 style="margin-top:10px">Other permitted adjustments</h3>
         <table class="t">${S.p.other.map((x, i) => `<tr><td><input data-ot="${i}" data-k="label" value="${E(x.label)}"></td><td style="width:120px"><input data-ot="${i}" data-k="amt" inputmode="numeric" value="${E(x.amt)}"></td><td style="width:30px"><button class="btn link" data-otdel="${i}">✕</button></td></tr>`).join('')}</table>
         <button class="btn link" id="otadd">+ adjustment (e.g. document verification charges)</button>
-        <div class="grid" style="margin-top:8px">${num('incTds', 'TDS on the incentive payment (%)')}</div>
+        <div class="grid" style="margin-top:8px">${num('incTds', 'Illustrative TDS on the incentive (%) – in payroll this is worked out with salary under s.192')}</div>
       </div>
       <h2>2 · Invoices and bank credits</h2>
       <div class="card edit">

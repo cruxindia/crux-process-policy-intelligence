@@ -141,14 +141,15 @@ function tabs() {
   const t = [['review', 'Review'], ['questions', 'Questions'], ['documents', 'Documents'], ['laws', 'Laws'], ['books', 'Books'], ['changes', 'Changes']];
   if (canReq()) t.push(['requests', 'Requests']);
   if (typeof canPrint === 'function' && canPrint()) t.push(['sign', 'Sign & print']);
+  t.splice(1, 0, ['training', '🎓 Training']);
   if (S.me.admin) t.push(['admin', 'People']);
-  $('#tabs').innerHTML = t.map(([k, l]) => `<a href="#${k}" class="${S.view === k ? 'on' : ''}">${l}</a>`).join('') + '<a href="training/" title="Interactive induction">Training ↗</a>';
+  $('#tabs').innerHTML = t.map(([k, l]) => `<a href="#${k}" class="${S.view === k ? 'on' : ''}">${l}</a>`).join('');
 }
 function route(keep) {
   const h = location.hash.replace(/^#/, '') || 'questions', [v, a, b] = h.split('/');
   S.view = v; tabs(); if (!(v === 'review' && a) && !(v === 'sign' && a === 'print' && b)) document.body.classList.remove('wide');
   const y = keep ? scrollY : 0;
-  const views = { questions: vQuestions, documents: () => a ? vDoc(a) : vDocuments(), books: () => a ? vBook(a, b) : vBooks(), changes: vChanges, admin: vAdmin, requests: () => a ? vRequest(+a) : vRequests(), sign: () => vSign(a, b),
+  const views = { questions: vQuestions, documents: () => a ? vDoc(a) : vDocuments(), books: () => a ? vBook(a, b) : vBooks(), changes: vChanges, admin: vAdmin, requests: () => a ? vRequest(+a) : vRequests(), sign: () => vSign(a, b), training: vTraining,
     review: () => a ? ASSIST.vReviewDoc(a) : ASSIST.vReview(), laws: () => a ? ASSIST.vLaw(a) : ASSIST.vLaws() };
   (views[v] || vQuestions)();
   if (keep) scrollTo(0, y); else scrollTo(0, 0);
@@ -369,6 +370,27 @@ async function openProject(id) {
 }
 
 /* ---------------- People (admin) ---------------- */
+/* ---------------- training (first-class tab) ---------------- */
+const COURSES = [{ id: 'induction', icon: '🏢', title: 'One Crux – the induction', who: 'Every employee', what: 'Eight short chapters: who we are, our constitution, who decides what, case flow, field conduct, data, pay and your rights.' },
+  { id: 'ba', icon: '🤝', title: 'Business Associates – from invoice to payout', who: 'Business Associates, Operations Heads, Accounts', what: 'Reconciliation, invoice vs bank credit vs TDS vs GST, revenue share, the 60-day rule and the monthly claim. Final assessment, 80% to pass, unlimited retries.' }];
+async function vTraining() {
+  const base = location.origin + location.pathname.replace(/[^/]*$/, '') + 'training/';
+  const hr = S.me.admin || S.me.dept === 'all' || S.me.dept === 'hr';
+  $('#main').innerHTML = `<h1>🎓 Training</h1><p class="mut">Interactive, phone-friendly courses built from the controlled documents. Completions are recorded; a sign-off pack can require a course to be passed before signing.</p>
+    <div class="grid2">${COURSES.map(c => `<div class="card"><div style="font-size:30px">${c.icon}</div><h2 style="margin:4px 0">${E(c.title)}</h2><p class="small mut">${E(c.who)}</p><p>${E(c.what)}</p>
+      <div class="row"><a class="btn sm" href="training/?course=${c.id}&k=${encodeURIComponent(S.k)}" target="_blank" rel="noopener">Open course ↗</a>${hr ? `<button class="btn ghost sm" data-inv="${c.id}">Copy invite</button>` : ''}</div></div>`).join('')}</div>
+    ${hr ? '<h2>Completions</h2><div class="card" id="trn"><span class="mut">Loading…</span></div>' : ''}
+    <p class="small mut">The BA course reflects the decisions of 19 Dec 2026 (share on bank credit with GST removed; 60 days from invoice date; claim by the 5th, payment on the 15th; fixed amount through payroll) – ratification and Legal / CA review pending.</p>`;
+  if (!hr) return;
+  try {
+    const t = await rpc('gq_training_admin', { p_k: S.k }); const el = $('#trn');
+    const tag = r => r.course === 'ba' ? '🤝 BA' : '🏢 Induction';
+    el.innerHTML = `<p class="small mut">Training code for invites: <b style="letter-spacing:1px">${E(t.code)}</b> · ${t.runs.filter(r => r.passed).length} completed${t.runs.some(r => !r.passed) ? ` · ${t.runs.filter(r => !r.passed).length} attempts not passed` : ''}</p>
+      ${t.runs.slice(0, 80).map(r => `<div class="part"><b style="flex:1">${E(r.name)}</b><span class="tag">${tag(r)}</span><span class="mut small">${E(r.branch || '')}${r.via_sign ? ' · via sign-off link' : ''}</span><span class="tag ${r.passed ? 'ok' : 'warn'}">${r.score}/${r.total}</span><span class="mut small">${when(r.at)}</span></div>`).join('') || '<div class="empty mut">No completions yet.</div>'}`;
+    $('#main').querySelectorAll('[data-inv]').forEach(b => b.onclick = async () => { const c = COURSES.find(x => x.id === b.dataset.inv);
+      try { await navigator.clipboard.writeText(`Please complete “${c.title}” (about 15 minutes, works on your phone): ${base}?course=${c.id}\nTraining code: ${t.code}`); toast('Invite copied'); } catch (e) { toast('Copy is blocked here'); } });
+  } catch (e) { const el = $('#trn'); if (el) el.innerHTML = `<span class="mut">${E(e.message)}</span>`; }
+}
 async function vAdmin() {
   if (!S.me.admin) return vQuestions();
   $('#main').innerHTML = '<div class="loading">Loading…</div>';
@@ -382,7 +404,7 @@ async function vAdmin() {
       <button class="btn ghost sm" data-cp="${E(p.token)}">Copy link</button>${p.token === S.k ? '' : `<button class="btn link" data-rm="${E(p.token)}">Remove</button>`}</div>`).join('')}</div>
     <h2>Progress by department</h2><div class="card">${prog}</div>
     <h2>Issue &amp; Risk Logger connection</h2><div class="card" id="irl"><span class="mut">Loading…</span></div>
-    <h2>Training – One Crux induction</h2><div class="card" id="trn"><span class="mut">Loading…</span></div>`;
+    <h2>Training</h2><div class="card"><a href="#training">Courses, invite code and completions are in the 🎓 Training tab →</a></div>`;
   const irl = (act, key) => rpc('gq_intake_admin', { p_k: S.k, p_action: act }).then(t => { const el = $('#irl'); if (!el) return;
     const script = location.origin + location.pathname.replace(/[^/]*$/, '') + 'irl_sync.txt';
     el.innerHTML = `<p class="mut small">New cases in the Issue &amp; Risk Logger sheet arrive in Requests by themselves (every 15 minutes), marked confidential, with no reporter details. The sheet gets a <b>PolicySync</b> tab showing each case's request and outcome.</p>
@@ -395,11 +417,6 @@ async function vAdmin() {
     const rv = $('#irlrv'); if (rv) rv.onclick = () => { if (rv.dataset.sure !== '1') { rv.dataset.sure = '1'; rv.textContent = 'Press again to disconnect'; return; } irl('revoke'); };
   }).catch(e => { const el = $('#irl'); if (el) el.innerHTML = `<span class="mut">${E(e.message)}</span>`; });
   irl('status');
-  rpc('gq_training_admin', { p_k: S.k }).then(t => { const el = $('#trn'); if (!el) return; const url = location.origin + location.pathname.replace(/[^/]*$/, '') + 'training/';
-    el.innerHTML = `<p>Share this link and code with every employee: <b>${E(url)}</b> · code <b style="letter-spacing:1px">${E(t.code)}</b> <button class="btn ghost sm" id="trcp">Copy invite</button></p>
-      <p class="small mut">${t.runs.length} completed</p>${t.runs.slice(0, 50).map(r => `<div class="part"><b style="flex:1">${E(r.name)}</b><span class="mut small">${E(r.branch || '')}</span><span class="tag">${r.score}/${r.total}</span><span class="mut small">${when(r.at)}</span></div>`).join('')}`;
-    $('#trcp').onclick = async () => { try { await navigator.clipboard.writeText(`Please complete the One Crux induction (about 15 minutes, works on your phone): ${url}\nTraining code: ${t.code}`); toast('Invite copied'); } catch (e) { toast('Copy is blocked here'); } };
-  }).catch(e => { const el = $('#trn'); if (el) el.innerHTML = `<span class="mut">${E(e.message)}</span>`; });
   $('#padd').onclick = async () => {
     const name = $('#pn').value.trim(); if (!name) return toast('Enter a name');
     try { const r = await rpc('gq_admin', { p_k: S.k, p_action: 'add', p_data: { name, dept: $('#pd').value, admin: $('#pa').checked } }); const link = base + '?k=' + r.token;
