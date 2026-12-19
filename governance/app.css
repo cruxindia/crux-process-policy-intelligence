@@ -121,3 +121,7 @@ label.fl{display:flex;flex-direction:column;gap:3px;font-size:13px;color:var(--m
 .sprev iframe{width:100%;height:calc(100vh - 150px);min-height:560px;border:1px solid var(--line);border-radius:12px;background:#e4e8f1}
 @media (max-width:900px){.studio{grid-template-columns:1fr}.sform{position:static;max-height:none}.sprev iframe{height:80vh}}
 @media print{body:has(#recbox) main > :not(#prec){display:none}}
+/* training board */
+table.t{width:100%;border-collapse:collapse;font-size:13.5px;background:#fff}table.t th{text-align:left;font-size:12px;color:#5b6478;font-weight:600;padding:7px 8px;border-bottom:1.5px solid #dfe3ee;white-space:nowrap}
+table.t td{padding:7px 8px;border-bottom:1px solid #eef0f5;vertical-align:top}table.t tr:hover td{background:#fafbfe}
+.tag.warn{background:var(--warnbg);color:var(--warn)}

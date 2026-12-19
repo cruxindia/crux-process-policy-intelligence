@@ -382,14 +382,78 @@ async function vTraining() {
     ${hr ? '<h2>Completions</h2><div class="card" id="trn"><span class="mut">Loading…</span></div>' : ''}
     <p class="small mut">The BA course reflects the decisions of 19 Dec 2026 (share on bank credit with GST removed; 60 days from invoice date; claim by the 5th, payment on the 15th; fixed amount through payroll) – ratification and Legal / CA review pending.</p>`;
   if (!hr) return;
+  let t; try { t = await rpc('gq_training_admin', { p_k: S.k }); } catch (e) { const el = $('#trn'); if (el) el.innerHTML = `<span class="mut">${E(e.message)}</span>`; return; }
+  TRB.t = t; TRB.base = base; trBoard();
+  $('#main').querySelectorAll('[data-inv]').forEach(b => b.onclick = async () => { const c = COURSES.find(x => x.id === b.dataset.inv);
+    try { await navigator.clipboard.writeText(`Please complete “${c.title}” (about 15 minutes, works on your phone): ${base}?course=${c.id}\nTraining code: ${t.code}`); toast('Invite copied'); } catch (e) { toast('Copy is blocked here'); } });
+}
+const TRB = { t: null, f: { course: 'induction', status: '', branch: '', manager: '', client: '', q: '' } };
+function trStatus(p, c) { const r = p.runs && p.runs[c]; if (r && r.status === 'passed') return 'passed'; if (r) return 'progress'; return p.in_roster ? 'none' : 'none'; }
+const TRS = { passed: ['Completed', 'ok'], progress: ['Started, not finished', 'warn'], none: ['Not started', 'bad'] };
+function trBoard() {
+  const t = TRB.t, f = TRB.f, el = $('#trn'); if (!el) return;
+  const P = t.people || [];
+  const uniq = k => [...new Set(P.flatMap(p => [].concat(p[k] || [])).filter(Boolean))].sort();
+  const rows = P.filter(p => (!f.status || trStatus(p, f.course) === f.status) && (!f.branch || p.branch === f.branch) && (!f.manager || p.manager === f.manager)
+    && (!f.client || (p.clients || []).includes(f.client)) && (!f.q || (p.name + ' ' + p.emp_id + ' ' + (p.mobile || '')).toLowerCase().includes(f.q.toLowerCase())));
+  const cnt = st => P.filter(p => trStatus(p, f.course) === st).length;
+  const sel = (k, list, all) => `<select data-f="${k}" style="max-width:190px">${`<option value="">${all}</option>` + list.map(x => `<option${f[k] === x ? ' selected' : ''}>${E(x)}</option>`).join('')}</select>`;
+  const course = COURSES.find(c => c.id === f.course);
+  const remind = p => `Hi ${p.name.split(' ')[0]}, please complete the Crux training “${course.title}” (about 15 minutes, on your phone): ${TRB.base}?course=${f.course}\nTraining code: ${t.code}`;
+  el.innerHTML = `<div class="row" style="flex-wrap:wrap;gap:8px"><select data-f="course" style="max-width:220px">${COURSES.map(c => `<option value="${c.id}"${f.course === c.id ? ' selected' : ''}>${c.id === 'ba' ? 'BA course' : 'Induction'}</option>`).join('')}</select>
+      <button class="btn ${f.status === 'passed' ? '' : 'ghost'} sm" data-st="passed">✓ Completed ${cnt('passed')}</button><button class="btn ${f.status === 'progress' ? '' : 'ghost'} sm" data-st="progress">◐ Started ${cnt('progress')}</button><button class="btn ${f.status === 'none' ? '' : 'ghost'} sm" data-st="none">○ Not started ${cnt('none')}</button></div>
+    <div class="row" style="flex-wrap:wrap;gap:8px;margin-top:8px">${sel('branch', uniq('branch'), 'All locations')}${sel('manager', uniq('manager'), 'All managers')}${sel('client', uniq('clients'), 'All clients')}
+      <input data-f="q" placeholder="Search name, ID, mobile" value="${E(f.q)}" style="max-width:220px"><span class="sp"></span><button class="btn ghost sm" id="trcsv">Download list (CSV)</button>${rows.some(p => trStatus(p, f.course) !== 'passed' && p.mobile) ? '<button class="btn ghost sm" id="trrem">Copy reminders</button>' : ''}</div>
+    <p class="small mut" style="margin:8px 0">${rows.length} of ${P.length} people${t.roster_n ? ` · HR list: ${t.roster_n} active employees, updated ${when(t.roster_at)}` : ' · No HR list uploaded yet, so “Not started” only shows people who registered on other courses. Upload the HRMS export below to see everyone.'}</p>
+    <div style="overflow-x:auto"><table class="t" style="min-width:900px"><tr><th>Name</th><th>Emp ID</th><th>Designation</th><th>Location</th><th>Manager</th><th>Clients · scope</th><th>Mobile</th><th>Status</th><th></th></tr>
+      ${rows.slice(0, 400).map(p => { const st = trStatus(p, f.course), r = (p.runs || {})[f.course]; return `<tr><td><b>${E(p.name)}</b>${p.in_roster ? '' : ' <span class="tag" title="Registered but not in the uploaded HR list">not in HR list</span>'}${p.doj ? `<br><span class="small mut">joined ${E(new Date(p.doj).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }))}</span>` : ''}</td>
+        <td>${E(p.emp_id)}</td><td>${E(p.designation || '')}</td><td>${E(p.branch || '')}</td><td>${E(p.manager || '')}</td><td class="small">${E((p.clients || []).join(', '))}${(p.scopes || []).length ? `<br><span class="mut">${E(p.scopes.join(', '))}</span>` : ''}</td><td class="small">${E(p.mobile || '')}</td>
+        <td><span class="tag ${TRS[st][1]}">${TRS[st][0]}</span>${r && r.status === 'passed' ? `<br><span class="small mut">${r.score}/${r.total} · ${when(r.at)}</span>` : r ? `<br><span class="small mut">${r.attempts ? r.attempts + ' attempt(s) · ' : ''}since ${when(r.started || r.at)}</span>` : ''}</td>
+        <td>${st !== 'passed' && p.mobile ? `<a class="btn link" target="_blank" rel="noopener" href="https://wa.me/91${E(p.mobile)}?text=${encodeURIComponent(remind(p))}">Remind</a>` : ''}</td></tr>`; }).join('') || '<tr><td colspan="9" class="mut">No one matches.</td></tr>'}</table></div>
+    ${(t.legacy || []).length ? `<details style="margin-top:10px"><summary class="small">${t.legacy.length} completion(s) recorded before the sign-in step (name only)</summary>${t.legacy.map(r => `<div class="part"><b style="flex:1">${E(r.name)}</b><span class="mut small">${E(r.branch || '')}</span><span class="tag">${r.course === 'ba' ? 'BA' : 'Induction'} ${r.score}/${r.total}</span><span class="mut small">${when(r.at)}</span></div>`).join('')}</details>` : ''}
+    <details style="margin-top:14px"><summary><b>Set-up: HR list and form choices</b></summary>
+      <div class="card" style="margin-top:8px"><b>Upload the HRMS employee export</b><p class="small mut">Excel or CSV. Columns are recognised by their headings: employee ID / code, name, mobile, date of joining, designation, branch / location, reporting manager, and optionally client and scope (several values separated by commas). With it, employees only type their ID and mobile number – the rest fills in – and you see who has not started. The file stays in CRUX Policy's database; it is not published anywhere.</p>
+        <input type="file" id="trfile" accept=".xlsx,.xls,.csv"><label class="small" style="display:block;margin-top:6px"><input type="checkbox" id="trfull" style="width:auto"> This is the full list of current employees (anyone missing is marked as left)</label><div id="trprev"></div></div>
+      <div class="card"><b>Choices shown in the form</b> <span class="small mut">– one per line; values from the HR list are added automatically</span>
+        <div class="grid2" style="margin-top:8px">${['clients', 'scopes', 'designations', 'branches'].map(k => `<div><label class="f">${{ clients: 'Clients', scopes: 'Scopes of work', designations: 'Designations', branches: 'Locations / branches' }[k]}</label><textarea rows="7" data-l="${k}">${E((t.lists[k] || []).join('\n'))}</textarea></div>`).join('')}</div>
+        <div class="row"><span class="sp"></span><button class="btn sm" id="trls">Save choices</button></div></div></details>`;
+  el.querySelectorAll('[data-f]').forEach(x => { x.onchange = () => { f[x.dataset.f] = x.value; trBoard(); }; if (x.tagName === 'INPUT') x.oninput = () => { f.q = x.value; clearTimeout(TRB.h); TRB.h = setTimeout(() => { trBoard(); const q = $('[data-f="q"]'); if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }, 350); }; });
+  el.querySelectorAll('[data-st]').forEach(b => b.onclick = () => { f.status = f.status === b.dataset.st ? '' : b.dataset.st; trBoard(); });
+  $('#trcsv').onclick = () => { const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const csv = [['Name', 'Employee ID', 'Mobile', 'Date of joining', 'Designation', 'Location', 'Manager', 'Clients', 'Scope', 'In HR list', 'Course', 'Status', 'Score', 'Completed / started'].map(q).join(',')]
+      .concat(rows.map(p => { const r = (p.runs || {})[f.course]; return [p.name, p.emp_id, p.mobile, p.doj, p.designation, p.branch, p.manager, (p.clients || []).join('; '), (p.scopes || []).join('; '), p.in_roster ? 'yes' : 'no', course.title, TRS[trStatus(p, f.course)][0], r && r.total ? r.score + '/' + r.total : '', r ? (r.status === 'passed' ? r.at : r.started || r.at) : ''].map(q).join(','); })).join('\n');
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv' })); a.download = `training-${f.course}-${new Date().toISOString().slice(0, 10)}.csv`; a.click(); };
+  const rm = $('#trrem'); if (rm) rm.onclick = async () => { const txt = rows.filter(p => trStatus(p, f.course) !== 'passed' && p.mobile).map(p => `${p.name} (${p.mobile}): ${remind(p)}`).join('\n\n'); try { await navigator.clipboard.writeText(txt); toast('Reminders copied'); } catch (e) { toast('Copy is blocked here'); } };
+  $('#trls').onclick = async () => { const d = {}; el.querySelectorAll('[data-l]').forEach(x => d[x.dataset.l] = [...new Set(x.value.split('\n').map(v => v.trim()).filter(Boolean))]);
+    try { await rpc('gq_training_setup', { p_k: S.k, p_action: 'lists', p_data: d }); toast('Choices saved'); TRB.t.lists = d; } catch (e) { toast(e.message, 5000); } };
+  $('#trfile').onchange = () => trUpload($('#trfile').files[0]);
+}
+const XLSX_URL = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
+async function trUpload(file) {
+  if (!file) return; const pv = $('#trprev'); pv.innerHTML = '<p class="small mut">Reading…</p>';
   try {
-    const t = await rpc('gq_training_admin', { p_k: S.k }); const el = $('#trn');
-    const tag = r => r.course === 'ba' ? '🤝 BA' : '🏢 Induction';
-    el.innerHTML = `<p class="small mut">Training code for invites: <b style="letter-spacing:1px">${E(t.code)}</b> · ${t.runs.filter(r => r.passed).length} completed${t.runs.some(r => !r.passed) ? ` · ${t.runs.filter(r => !r.passed).length} attempts not passed` : ''}</p>
-      ${t.runs.slice(0, 80).map(r => `<div class="part"><b style="flex:1">${E(r.name)}</b><span class="tag">${tag(r)}</span><span class="mut small">${E(r.branch || '')}${r.via_sign ? ' · via sign-off link' : ''}</span><span class="tag ${r.passed ? 'ok' : 'warn'}">${r.score}/${r.total}</span><span class="mut small">${when(r.at)}</span></div>`).join('') || '<div class="empty mut">No completions yet.</div>'}`;
-    $('#main').querySelectorAll('[data-inv]').forEach(b => b.onclick = async () => { const c = COURSES.find(x => x.id === b.dataset.inv);
-      try { await navigator.clipboard.writeText(`Please complete “${c.title}” (about 15 minutes, works on your phone): ${base}?course=${c.id}\nTraining code: ${t.code}`); toast('Invite copied'); } catch (e) { toast('Copy is blocked here'); } });
-  } catch (e) { const el = $('#trn'); if (el) el.innerHTML = `<span class="mut">${E(e.message)}</span>`; }
+    if (!window.XLSX) await new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = XLSX_URL; sc.onload = ok; sc.onerror = () => no(new Error('Could not load the Excel reader')); document.head.appendChild(sc); });
+    const wb = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: true }); const ws = wb.Sheets[wb.SheetNames[0]];
+    const raw = XLSX.utils.sheet_to_json(ws, { defval: '', raw: true });
+    if (!raw.length) throw new Error('The first sheet is empty');
+    const H = Object.keys(raw[0]), find = re => H.find(h => re.test(h.toLowerCase().replace(/[^a-z]/g, ' ')));
+    const M = { emp_id: find(/emp.*(id|code|no)|employee (id|code|no)|staff (id|code)|^code$|^id$/), name: find(/^(employee |emp |full )?name$|name of|employee name/) || find(/name/), mobile: find(/mobile|phone|contact/),
+      doj: find(/join|doj/), designation: find(/designation|title|role/), branch: find(/branch|location|city|office/), manager: find(/manager|reporting|supervisor/), clients: find(/client|bank/), scopes: find(/scope|process|work type/) };
+    if (!M.emp_id || !M.name) throw new Error('Could not find the employee ID and name columns. Headings found: ' + H.join(', '));
+    const day = v => { if (v instanceof Date) return new Date(v.getTime() - v.getTimezoneOffset() * 60000).toISOString().slice(0, 10); if (typeof v === 'number' && v > 20000 && v < 80000) return new Date(Math.round((v - 25569) * 86400000)).toISOString().slice(0, 10);
+      const m = String(v).trim().match(/^(\d{1,2})[-/. ](\d{1,2}|[A-Za-z]{3,})[-/. ](\d{2,4})$/); if (m) { const mo = isNaN(m[2]) ? 'janfebmaraprmayjunjulaugsepoctnovdec'.indexOf(m[2].slice(0, 3).toLowerCase()) / 3 + 1 : +m[2]; const y = m[3].length === 2 ? 2000 + +m[3] : +m[3]; return mo > 0 ? `${y}-${String(mo).padStart(2, '0')}-${m[1].padStart(2, '0')}` : ''; }
+      return /^\d{4}-\d{2}-\d{2}/.test(String(v)) ? String(v).slice(0, 10) : ''; };
+    const list = v => String(v || '').split(/[,;/|]/).map(x => x.trim()).filter(Boolean);
+    const rows = raw.map(r => ({ emp_id: String(r[M.emp_id]).trim(), name: String(r[M.name]).trim(), mobile: M.mobile ? String(r[M.mobile]) : '', doj: M.doj ? day(r[M.doj]) : '', designation: M.designation ? String(r[M.designation]).trim() : '',
+      branch: M.branch ? String(r[M.branch]).trim() : '', manager: M.manager ? String(r[M.manager]).trim() : '', clients: M.clients ? list(r[M.clients]) : [], scopes: M.scopes ? list(r[M.scopes]) : [] })).filter(r => r.emp_id && r.name);
+    const full = $('#trfull').checked;
+    pv.innerHTML = `<div class="res ok" style="margin-top:8px"><b>${rows.length} employees read</b> from “${E(wb.SheetNames[0])}”.<br><span class="small">${Object.entries(M).map(([k, h]) => `${k.replace('_', ' ')} ← ${h ? E(h) : '<i>not found</i>'}`).join(' · ')}</span>
+      <br><span class="small mut">${rows.filter(r => r.mobile.replace(/\D/g, '').length >= 10).length} with a mobile number, ${rows.filter(r => r.doj).length} with a joining date.${full ? ' Anyone not in this file will be marked as left.' : ''}</span><div class="row" style="margin-top:8px"><span class="sp"></span><button class="btn sm" id="trgo">Upload ${rows.length}</button></div></div>`;
+    $('#trgo').onclick = async () => { $('#trgo').disabled = true; let n = 0;
+      try { for (let i = 0; i < rows.length; i += 400) { const r = await rpc('gq_training_setup', { p_k: S.k, p_action: 'roster', p_data: { rows: rows.slice(i, i + 400), full: full && rows.length <= 400 } }); n += r.loaded; }
+        if (full && rows.length > 400) toast('Uploaded – “mark as left” works for files up to 400 rows; tick it again with a smaller file if needed', 6000); else toast(`${n} employees loaded`);
+        vTraining(); } catch (e) { toast(e.message, 6000); $('#trgo').disabled = false; } };
+  } catch (e) { pv.innerHTML = `<p class="small" style="color:#a8322d">${E(e.message)}</p>`; }
 }
 async function vAdmin() {
   if (!S.me.admin) return vQuestions();

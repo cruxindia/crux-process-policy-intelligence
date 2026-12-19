@@ -6,7 +6,7 @@ const T = { code: '', k: '', base: null, C: null, cid: 'induction', me: null, pr
 const $ = (s, el = document) => el.querySelector(s);
 const E = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const app = () => $('#app');
-const NS = k => 'crux_tr_' + (['prog', 'score', 'recorded', 'final'].includes(k) && T.cid !== 'induction' ? T.cid + '_' : '') + (T.sign && ['prog', 'score', 'recorded', 'final'].includes(k) ? T.sign.slice(0, 8) + '_' : '') + k;
+const NS = k => 'crux_tr_' + (['prog', 'score', 'recorded', 'final', 'run'].includes(k) && T.cid !== 'induction' ? T.cid + '_' : '') + (T.sign && ['prog', 'score', 'recorded', 'final', 'run'].includes(k) ? T.sign.slice(0, 8) + '_' : '') + k;
 const store = { get(k, d) { try { return JSON.parse(localStorage.getItem(NS(k))) ?? d; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem(NS(k), JSON.stringify(v)); } catch (e) {} } };
 function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2400); }
 async function rpc(fn, body) {
@@ -37,7 +37,62 @@ async function load() {
   T.base = r.content; T.me = r.me; if (T.code && !T.sign) store.set('code', T.code);
 }
 function courses() { const b = T.base; return [Object.assign({ id: 'induction', short: 'Induction' }, b, { courses: undefined })].concat(b.courses || []); }
-function pick(id) { const c = courses().find(x => x.id === id) || courses()[0]; T.cid = c.id; T.C = c; T.prog = store.get('prog', {}); const sc = store.get('score', [0, 0]); T.score = sc[0]; T.total = sc[1]; home(); }
+function pick(id) { const c = courses().find(x => x.id === id) || courses()[0]; T.cid = c.id; T.C = c; T.prog = store.get('prog', {}); const sc = store.get('score', [0, 0]); T.score = sc[0]; T.total = sc[1]; return store.get('run', null) ? home() : register(); }
+
+/* ---------------- who is taking the course (about 5 seconds with HRMS prefill) ---------------- */
+async function register(edit) {
+  const pf = store.get('profile', null);
+  if (!T.form) { try { T.form = await rpc('gq_training_form', { p_code: T.code || null, p_k: T.k || null }); } catch (e) { T.form = { scopes: [], clients: [], designations: [], branches: [], managers: [] }; } }
+  const F = T.form;
+  if (pf && !edit) {
+    app().innerHTML = `<div class="center"><div class="reg"><img src="logo.png" class="brandlogo" alt="CRUX"><h1>${E(T.C.title)}</h1>
+      <div class="who"><b style="font-size:17px">${E(pf.name)}</b><br><span class="mut">${E(pf.emp_id)} · ${E(pf.designation)} · ${E(pf.branch)}</span></div>
+      <button class="btn" id="go" style="width:100%">Start as ${E(pf.name.split(' ')[0])} ▶</button><button class="btn light" id="ed" style="width:100%;margin-top:8px">Not you, or details changed?</button><div class="err" id="err"></div></div></div>`;
+    $('#go').onclick = () => begin(pf); $('#ed').onclick = () => register(true); return;
+  }
+  const v = Object.assign({ emp_id: '', mobile: '', name: T.me?.name || '', doj: '', designation: '', branch: '', manager: '', clients: [], scopes: [] }, pf || {});
+  const opt = (list, cur, ph) => `<option value="">${ph}</option>` + [...new Set([...(list || []), ...(cur ? [cur] : [])])].map(x => `<option${x === cur ? ' selected' : ''}>${E(x)}</option>`).join('') + '<option value="__other">Other…</option>';
+  const chips = (k, list) => `<div class="chips" data-chips="${k}">${[...new Set([...(list || []), ...v[k]])].map(x => `<button type="button" class="chip${v[k].includes(x) ? ' on' : ''}" data-v="${E(x)}">${E(x)}</button>`).join('')}<button type="button" class="chip add" data-add="${k}">+ other</button></div>`;
+  app().innerHTML = `<div class="center"><div class="reg"><h1>Before you start</h1><p class="mut" style="margin:0">${F.roster ? 'Enter your employee ID and mobile number – the rest fills in from HR records. Check it and tap Start.' : 'So HR knows you have completed it. Tap to choose; it takes a few seconds.'}</p>
+    <div class="g2"><div><label>Employee ID (as in HRMS)</label><input id="emp" autocomplete="off" value="${E(v.emp_id)}" placeholder="e.g. CRX1234" style="text-transform:uppercase"></div>
+      <div><label>Mobile number</label><input id="mob" type="tel" inputmode="numeric" maxlength="14" autocomplete="tel" value="${E(v.mobile)}" placeholder="10 digits"></div></div>
+    <div id="fnd"></div>
+    <label>Full name</label><input id="nm" autocomplete="name" value="${E(v.name)}">
+    <div class="g2"><div><label>Designation</label><select id="des">${opt(F.designations, v.designation, 'Choose…')}</select></div>
+      <div><label>Location / branch</label><select id="br">${opt(F.branches, v.branch, 'Choose…')}</select></div></div>
+    <div class="g2"><div><label>Date of joining</label><input id="doj" type="date" value="${E(v.doj || '')}" max="${new Date().toISOString().slice(0, 10)}"></div>
+      <div><label>Reporting manager</label><input id="mgr" list="mgrs" value="${E(v.manager)}" placeholder="Type or pick"><datalist id="mgrs">${(F.managers || []).map(m => `<option value="${E(m)}">`).join('')}</datalist></div></div>
+    <label>Client(s) you work for <span style="font-weight:400">– tap all that apply</span></label>${chips('clients', F.clients)}
+    <label>Scope of work <span style="font-weight:400">– tap all that apply</span></label>${chips('scopes', F.scopes)}
+    <div class="err" id="err"></div><button class="btn" id="go" style="width:100%;margin-top:6px">Start ▶</button></div></div>`;
+  const R = app();
+  R.querySelectorAll('select').forEach(sel => sel.onchange = () => { if (sel.value === '__other') { const t = (prompt('Type it') || '').trim(); if (t) { const o = document.createElement('option'); o.textContent = t; sel.insertBefore(o, sel.lastElementChild); sel.value = t; } else sel.value = ''; } });
+  R.querySelectorAll('[data-chips]').forEach(box => box.onclick = e => { const b = e.target.closest('.chip'); if (!b) return; const k = box.dataset.chips;
+    if (b.dataset.add) { const t = (prompt('Type it') || '').trim(); if (t && !v[k].includes(t)) { v[k].push(t); const n = document.createElement('button'); n.type = 'button'; n.className = 'chip on'; n.dataset.v = t; n.textContent = t; box.insertBefore(n, b); } return; }
+    const x = b.dataset.v; if (v[k].includes(x)) v[k] = v[k].filter(y => y !== x); else v[k].push(x); b.classList.toggle('on'); });
+  let lk = '';
+  const look = async () => { const id = $('#emp').value.trim(), m = $('#mob').value.replace(/\D/g, '').slice(-10); if (!F.roster || id.length < 2 || m.length !== 10 || lk === id + m) return; lk = id + m;
+    try { const r = await rpc('gq_training_lookup', { p_code: T.code || null, p_k: T.k || null, p_emp: id, p_mobile: m });
+      if (!r.found) { $('#fnd').innerHTML = '<div class="mut" style="margin-top:8px">Not found in HR records – please fill in the details below.</div>'; return; }
+      const set = (sel, val) => { const el = $(sel); if (!val) return; if (el.tagName === 'SELECT' && ![...el.options].some(o => o.value === val || o.textContent === val)) { const o = document.createElement('option'); o.textContent = val; el.insertBefore(o, el.lastElementChild); } el.value = val; el.classList.add('ok'); };
+      set('#nm', r.name); set('#des', r.designation); set('#br', r.branch); set('#doj', r.doj); set('#mgr', r.manager);
+      ['clients', 'scopes'].forEach(k => (r[k] || []).forEach(x => { if (!v[k].includes(x)) v[k].push(x); const box = R.querySelector(`[data-chips="${k}"]`); let b = [...box.querySelectorAll('.chip')].find(c => c.dataset.v === x);
+        if (!b) { b = document.createElement('button'); b.type = 'button'; b.className = 'chip'; b.dataset.v = x; b.textContent = x; box.insertBefore(b, box.lastElementChild); } b.classList.add('on'); }));
+      $('#fnd').innerHTML = `<div class="found">✓ Found you in HR records, ${E(r.name.split(' ')[0])}. Check the details and tap Start.</div>`;
+    } catch (e) { $('#fnd').innerHTML = `<div class="mut" style="margin-top:8px">${E(e.message)}</div>`; } };
+  $('#emp').onblur = look; $('#mob').oninput = () => { if ($('#mob').value.replace(/\D/g, '').length >= 10) look(); }; $('#emp').oninput = () => { lk = ''; };
+  $('#go').onclick = () => begin({ emp_id: $('#emp').value.trim().toUpperCase(), mobile: $('#mob').value.replace(/\D/g, '').slice(-10), name: $('#nm').value.trim(), designation: $('#des').value, branch: $('#br').value,
+    doj: $('#doj').value, manager: $('#mgr').value.trim(), clients: v.clients, scopes: v.scopes });
+}
+async function begin(pf) {
+  const err = t => { const el = $('#err'); if (el) el.textContent = t; };
+  if (!pf.emp_id) return err('Enter your employee ID'); if (!/^\d{10}$/.test(pf.mobile)) return err('Enter a 10-digit mobile number'); if (pf.name.length < 2) return err('Enter your full name');
+  if (!pf.designation || pf.designation === '__other') return err('Choose your designation'); if (!pf.branch || pf.branch === '__other') return err('Choose your location / branch'); if (!pf.scopes.length) return err('Tap at least one scope of work');
+  const b = $('#go'); if (b) b.disabled = true;
+  try { const r = await rpc('gq_training_start', { p_code: T.code || null, p_k: T.k || null, p_profile: pf, p_course: T.cid });
+    store.set('profile', pf); store.set('run', r.run); if (r.already) toast('You have already passed this course – you can take it again'); home(); }
+  catch (e) { err(e.message); if (b) b.disabled = false; }
+}
 function start() {
   const all = courses();
   if (T.want && all.some(c => c.id === T.want)) return pick(T.want);
@@ -69,7 +124,7 @@ function home() {
   const ce = $('#cert'); if (ce) ce.onclick = cert;
   $('#voice').onclick = () => { T.voice = !T.voice; store.set('voice', T.voice); if (T.voice) speak('Narration is on.'); home(); };
   const sw = $('#sw'); if (sw) sw.onclick = () => { T.want = ''; start(); };
-  const rs = $('#reset'); if (rs) rs.onclick = () => { if (rs.dataset.s !== '1') { rs.dataset.s = '1'; rs.textContent = 'Press again to start over'; return; } T.prog = {}; store.set('prog', {}); store.set('score', [0, 0]); store.set('final', null); T.score = 0; T.total = 0; home(); };
+  const rs = $('#reset'); if (rs) rs.onclick = () => { if (rs.dataset.s !== '1') { rs.dataset.s = '1'; rs.textContent = 'Press again to start over'; return; } T.prog = {}; store.set('prog', {}); store.set('score', [0, 0]); store.set('final', null); store.set('recorded', null); T.score = 0; T.total = 0; home(); };
 }
 
 /* ---------------- player ---------------- */
@@ -260,6 +315,8 @@ function finalTest() {
       const pct = Math.round(right / qs.length * 100), passed = pct >= F.pass, prev = store.get('final', null) || { tries: 0 };
       store.set('final', { right, total: qs.length, pct, passed, tries: prev.tries + 1, best: Math.max(prev.best || 0, pct) });
       if (passed) { burst(60); return cert(); }
+      const run = store.get('run', null), pf = store.get('profile', null);
+      if (run && pf) rpc('gq_training_done', { p_code: T.code || null, p_k: T.k || null, p_name: pf.name, p_branch: pf.branch, p_score: right, p_total: qs.length, p_course: T.cid, p_passed: false, p_run: run }).catch(() => {});
       app().innerHTML = `<div class="center"><div class="cert"><div style="font-size:40px">📘</div><h1>${right} of ${qs.length} – ${pct}%</h1><p>You need ${F.pass}% to pass. Look again at the explanations and try once more – there is no limit on attempts.</p>
         <div style="display:flex;gap:10px;justify-content:center"><button class="btn light" id="h">Chapters</button><button class="btn" id="re">Retry the assessment</button></div></div></div>`;
       $('#h').onclick = home; $('#re').onclick = finalTest; return;
@@ -283,7 +340,14 @@ function cert() {
     $('#h').onclick = home; $('#go').onclick = finalTest; return;
   }
   const [sc, tt] = fin && T.C.final ? [fin.right, fin.total] : store.get('score', [T.score, T.total]), name = T.me?.name || store.get('name', '');
-  const rec = store.get('recorded', null);
+  let rec = store.get('recorded', null); const run = store.get('run', null), pf = store.get('profile', null);
+  if (!rec && run && pf) {
+    app().innerHTML = '<div class="center"><div class="cert"><div style="font-size:40px">⏳</div><p>Recording your completion…</p></div></div>';
+    rpc('gq_training_done', { p_code: T.code || null, p_k: T.k || null, p_name: pf.name, p_branch: pf.branch, p_score: sc, p_total: tt, p_course: T.cid, p_passed: true, p_run: run })
+      .then(r => { store.set('recorded', { name: pf.name, branch: pf.branch, at: r.at }); cert(); })
+      .catch(e => { toast(e.message); store.set('run', null); app().innerHTML = `<div class="center"><div class="cert"><p>${E(e.message)}</p><button class="btn" onclick="location.reload()">Try again</button></div></div>`; });
+    return;
+  }
   app().innerHTML = `<div class="center"><div class="cert"><img src="logo.png" class="brandlogo" alt="CRUX"><div style="font-size:40px">🎓</div><div style="letter-spacing:2px;font-size:11.5px;color:#5b6478">CRUX RISK MANAGEMENT PRIVATE LIMITED · CIN U74999MH2015PTC271164</div><h1>Certificate of completion</h1>
     ${rec ? `<p>This is to certify that</p><div class="nm">${E(rec.name)}</div><p>has completed <b>${E(T.C.title)}</b><br>${E(rec.branch || '')}</p><p style="color:#5b6478;font-size:14px">${T.C.final ? 'Final assessment' : 'Quick checks'}: ${sc} of ${tt} right${T.C.final ? '' : ' first time'} · ${new Date(rec.at).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })}</p>
       <p style="font-size:13px;color:#5b6478">${E(T.C.outro)}</p><div class="noprint" style="display:flex;gap:10px;justify-content:center;margin-top:14px"><button class="btn light" id="h">Back</button><button class="btn" onclick="print()">Print / save PDF</button>${T.sign ? `<a class="btn" style="--c:#2fbf71" href="../sign/#t=${E(T.sign)}">Continue to sign-off →</a>` : ''}</div>`
