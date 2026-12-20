@@ -120,7 +120,7 @@ async function boot() {
   $('#who').textContent = S.me.name + (S.me.mgmt ? ' · Management' : scope().length ? ' · ' + scope().map(deptName).join(', ') : '');
   if (!$('#signout')) $('#who').insertAdjacentHTML('afterend', ' <a href="#" id="signout" class="small" style="color:#cfd9ff;margin-left:6px" title="Forget this link on this browser – use on shared computers">Sign out</a>');
   $('#signout').onclick = e => { e.preventDefault(); try { ['crux_k', 'crux_boot', 'crux_k_last'].forEach(x => localStorage.removeItem(x)); } catch (x) {} location.href = location.pathname; };
-  if (!scope().length) return noAccess();
+  if (!scope().length) { if (!window.UNIVERSE) return noAccess(); S.noScope = true; window.addEventListener('hashchange', route); return route(); }
   const depts = myDepts().map(d => d[0]);
   S.dept = (depts.find(d => { const [a, n] = deptProgress(d); return a < n; }) || depts[0]);
   jobsWatch();
@@ -154,7 +154,8 @@ async function poll() {
 
 /* ---------------- navigation ---------------- */
 function tabs() {
-  const t = [['questions', '① Questions'], ['review', '② Review'], ['requests', '③ Requests'], ['documents', 'Documents'], ['changes', 'Changes'], ['laws', 'Laws']];
+  if (S.noScope) { $('#tabs').innerHTML = `<a href="#universe" class="on" aria-current="page">🌐 Universe</a>`; return; }
+  const t = [['universe', '🌐 Universe'], ['questions', '① Questions'], ['review', '② Review'], ['requests', '③ Requests'], ['documents', 'Documents'], ['changes', 'Changes'], ['laws', 'Laws']];
   if (can('books')) t.push(['books', 'Books']);
   if (can('dashboard')) t.unshift(['progress', '📊 Progress']);
   t.push(['training', '🎓 Training']);
@@ -163,11 +164,14 @@ function tabs() {
   $('#tabs').innerHTML = t.map(([k, l]) => `<a href="#${k}" class="${S.view === k ? 'on' : ''}"${S.view === k ? ' aria-current="page"' : ''}>${l}</a>`).join('') + `<a href="#mine" class="mine${S.view === 'mine' ? ' on' : ''}" id="minetab" title="My submissions">🗂 My submissions${S.jobsOpen ? ` <span class="badge">${S.jobsOpen}</span>` : ''}</a>`;
 }
 function route(keep) {
-  const h = location.hash.replace(/^#/, '') || 'questions', [v, a, b] = h.split('/');
+  const h = location.hash.replace(/^#/, '') || 'universe', [v, a, b] = h.split('/');
+  if (v !== 'universe' && window.UNIVERSE) UNIVERSE.stop();
+  if (S.noScope && v !== 'universe') { location.hash = '#universe'; return; }
   S.view = v; tabs(); if (window.COMMENTS) COMMENTS.detach(); if (!(v === 'review' && a) && !(v === 'sign' && a === 'print' && b)) document.body.classList.remove('wide');
   const y = keep ? scrollY : 0;
   const views = { questions: vQuestions, documents: () => a ? vDoc(a) : vDocuments(), books: () => a ? vBook(a, b) : vBooks(), changes: vChanges, admin: vAdmin, requests: () => a ? vRequest(+a) : vRequests(), sign: () => vSign(a, b), training: vTraining, progress: vProgress, mine: vMine,
-    review: () => a ? ASSIST.vReviewDoc(a) : ASSIST.vReview(), laws: () => a ? ASSIST.vLaw(a) : ASSIST.vLaws() };
+    review: () => a ? ASSIST.vReviewDoc(a) : ASSIST.vReview(), laws: () => a ? ASSIST.vLaw(a) : ASSIST.vLaws(),
+    universe: () => window.UNIVERSE ? UNIVERSE.view(a, b ? decodeURIComponent(b) : null) : vQuestions() };
   if ((v === 'admin' && !can('people')) || (v === 'progress' && !can('dashboard')) || (v === 'books' && !can('books'))) { location.hash = '#questions'; return; }
   (views[v] || vQuestions)();
   if (keep) scrollTo(0, y); else scrollTo(0, 0);
@@ -577,6 +581,7 @@ async function vRequests() {
     <div class="chips" id="rtabs" style="margin:10px 0">${RGROUPS.map(([g, lb]) => { const n = g === 'all' ? L.length : L.filter(r => rgroup(r.kind) === g).length; return `<button class="chip${(S.reqTab || 'all') === g ? ' on' : ''}" data-g="${g}"${n || g === 'all' ? '' : ' disabled'}>${lb}<span class="n">${n}</span></button>`; }).join('')}</div>
     <div class="card list" id="rlist" style="padding:6px 14px">${L.filter(r => (S.reqTab || 'all') === 'all' || rgroup(r.kind) === S.reqTab).map(r => `<a class="it" href="#requests/${r.id}"><span class="id">${E(r.ref)}</span><span style="flex:1"><b>${E(r.title)}</b><br><span class="small mut">${E(r.kind)} · ${E(deptName(r.dept))}${r.raised_by ? ' · from ' + E(r.raised_by) : ''}</span></span>${r.src_ref ? `<span class="tag">${E(r.src_ref)}</span>` : ''}${r.restricted ? '<span class="tag bad" title="Visible to administrators only">confidential</span>' : ''}<span class="tag ${r.status === 'Done' ? 'ok' : r.status === 'Closed' ? '' : 'live'}">${E(r.status)}</span><span class="mut small">${when(r.at)}</span></a>`).join('') || '<div class="empty">No requests yet. Press “New request” to log the first one.</div>'}</div>`;
   $('#rnew').onclick = () => reqForm();
+  try { const pf = JSON.parse(sessionStorage.getItem('crux_uni_prefill') || 'null'); if (pf) { sessionStorage.removeItem('crux_uni_prefill'); reqForm(); $('#rt').value = pf.title || ''; $('#rx').value = pf.details || ''; $('#rx').focus(); } } catch (e) {}
   $('#rtabs').querySelectorAll('[data-g]').forEach(b => b.onclick = () => { S.reqTab = b.dataset.g; vRequests(); });
 }
 function reqForm() {
