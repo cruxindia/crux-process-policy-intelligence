@@ -131,3 +131,20 @@ table.t .pbar,.card>.pbar{margin:4px 0 0}table.t .pbar i,.card>.pbar i{animation
 nav a:focus-visible,.btn:focus-visible,.chip:focus-visible{outline:3px solid #ffbf47;outline-offset:2px}
 @media (max-width:760px){nav{display:flex;overflow-x:auto;flex-wrap:nowrap;-webkit-overflow-scrolling:touch;scrollbar-width:none;max-width:100%}nav::-webkit-scrollbar{display:none}nav a{white-space:nowrap;flex:0 0 auto;padding:8px 11px}
   .top{flex-wrap:wrap}.kpis{grid-template-columns:repeat(2,1fr)}.kpi b{font-size:19px}}
+/* comments on lines (comments.js) */
+#cpanel{display:none;position:fixed;top:0;right:0;bottom:0;width:390px;max-width:100vw;background:#fff;border-left:1px solid var(--line);box-shadow:-8px 0 24px rgba(20,33,61,.12);z-index:30;padding:14px 14px 20px;overflow:auto}
+body.c-open #cpanel{display:block}body.c-open #main{margin-right:390px}
+#cpanel .ch{display:flex;align-items:center;gap:8px}#cpanel .sp{flex:1}#cpanel textarea{width:100%;min-height:62px;margin:6px 0}
+#cpanel .chips.sm .chip{padding:5px 10px;font-size:12.5px}
+.cth{border:1px solid var(--line);border-radius:10px;padding:10px;margin:8px 0;background:#fff;transition:background .4s}.cth.lost{opacity:.8}
+.cth .cb{margin:6px 0 4px;font-size:14px;line-height:1.45}.cq{display:block;font-size:12.5px;color:var(--ink);background:var(--hl);border-left:3px solid #e0b84a;padding:5px 8px;border-radius:4px;margin-top:6px;cursor:pointer;text-decoration:none}
+.crep{border-left:2px solid var(--line);margin:6px 0 0 8px;padding-left:8px}.ccomp{border:1.5px solid var(--brand2);border-radius:10px;padding:10px;margin:6px 0 10px;background:#f7f9ff}
+.creq{position:sticky;bottom:-20px;background:#fff;border-top:1px solid var(--line);padding:10px 0 0;margin-top:10px}
+.btn.sm{padding:5px 10px;font-size:13px}.btn.link.sm{padding:2px 6px}
+.has-c{background:linear-gradient(90deg,#fff3c4 0,#fff3c4 6px,transparent 6px)!important;padding-left:10px!important}
+.cmark{float:right;font:600 11px Arial,sans-serif;background:#ffe9a8;border:1px solid #e0b84a;border-radius:10px;padding:0 6px;margin-left:6px;cursor:pointer;color:#5a4300}
+#cfloat{position:absolute;z-index:40;display:none;box-shadow:0 4px 14px rgba(20,33,61,.25)}
+.flash{animation:cflash 1.4s}@keyframes cflash{0%,60%{background:#ffe08a}100%{background:transparent}}
+body.c-open article.doc [data-a]{cursor:pointer}body.c-open article.doc [data-a]:hover{outline:1px dashed #e0b84a;outline-offset:2px}
+@media (max-width:900px){#cpanel{top:auto;width:100%;height:72vh;border-left:0;border-top:1px solid var(--line);border-radius:14px 14px 0 0}body.c-open #main{margin-right:0;padding-bottom:72vh}}
+@media print{#cpanel,#cfloat,.cmark{display:none!important}.has-c{background:none!important;padding-left:0!important}}

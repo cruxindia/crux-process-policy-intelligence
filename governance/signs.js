@@ -231,7 +231,7 @@ async function vStudio(id) {
   const it = L.find(x => x.id === id); if (!it) { $('#main').innerHTML = '<div class="card empty">Template not found.</div>'; return; }
   const saved = sgStore.get('v_' + id, {}), opt = Object.assign({ layout: it.layout, paper: 'A4', stampMM: 125, lhTop: 38, lhBottom: 22, guides: true }, sgStore.get('o_' + id, {}));
   document.body.classList.add('wide');
-  $('#main').innerHTML = `${subnav('print')}<div class="row"><a href="#sign/print" class="btn ghost sm">← All templates</a><span class="sp"></span>${it.esign && canSign() ? '<button class="btn ghost sm" id="tsend">Send for e-acceptance</button>' : ''}<button class="btn ghost sm" id="tblank">Print blank</button><button class="btn sm" id="tprint">Print</button></div>
+  $('#main').innerHTML = `${subnav('print')}<div class="row"><a href="#sign/print" class="btn ghost sm">← All templates</a><span class="sp"></span>${it.esign && canSign() ? '<button class="btn ghost sm" id="tsend">Send for e-acceptance</button>' : ''}${window.COMMENTS ? COMMENTS.button() : ''}<button class="btn ghost sm" id="tblank">Print blank</button><button class="btn sm" id="tprint">Print</button></div>
     <h1>${E(it.title)}</h1><p class="small mut">${E(it.id)} · template v${E(it.version)} · based on ${E((it.source || []).join(', '))} · draft until approved by the Legal Consultant${it.note ? ' · ' + E(it.note) : ''}</p>
     <div class="studio"><div class="sform card">
       <b>Paper</b><div class="opts sm" id="tlay" style="margin:6px 0">${Object.entries(CRUX_INSTR.LAYOUTS).map(([k, l]) => `<button class="opt${k === opt.layout ? ' sel' : ''}" data-l="${k}" title="${E(l.help)}">${E(l.label)}</button>`).join('')}</div>
@@ -252,7 +252,8 @@ async function vStudio(id) {
      function fit(){var p=document.querySelector('.pagedjs_page');if(!p)return;var z=Math.min(1,(window.innerWidth-28)/p.offsetWidth);document.body.style.zoom=z;}window.addEventListener('resize',fit);<\/script><script src="${PAGED}"><\/script>`);
   let tmr;
   const draw = () => { clearTimeout(tmr); tmr = setTimeout(() => { const v = read(), o = readOpt(); sgStore.set('v_' + id, v); sgStore.set('o_' + id, o); $('#tframe').srcdoc = docFor(v, o, false); }, 450); };
-  window.onmessage = e => { if (e.data && e.data.paged && !e.data.print) $('#tpages').textContent = `${e.data.n} page${e.data.n === 1 ? '' : 's'} · ${opt.layout === 'stamp' ? 'page 1 on the stamp paper, the rest on plain sheets of the same size' : CRUX_INSTR.LAYOUTS[opt.layout].label}`; };
+  if (window.COMMENTS) { COMMENTS.attachFrame($('#tframe'), id); COMMENTS.wireButton(); }
+  window.onmessage = e => { if (e.data && e.data.paged && !e.data.print && window.COMMENTS) COMMENTS.frameLoaded(); if (e.data && e.data.paged && !e.data.print) $('#tpages').textContent = `${e.data.n} page${e.data.n === 1 ? '' : 's'} · ${opt.layout === 'stamp' ? 'page 1 on the stamp paper, the rest on plain sheets of the same size' : CRUX_INSTR.LAYOUTS[opt.layout].label}`; };
   const printIt = v => { let f = document.getElementById('tprintf'); if (f) f.remove(); f = document.createElement('iframe'); f.id = 'tprintf'; f.style.cssText = 'position:fixed;right:0;bottom:0;width:10px;height:10px;border:0;opacity:0'; document.body.appendChild(f); f.srcdoc = docFor(v, readOpt(), true); toast('Preparing the print…'); };
   $('#tlay').querySelectorAll('[data-l]').forEach(b => b.onclick = () => { opt.layout = b.dataset.l; $('#tlay').querySelectorAll('.opt').forEach(x => x.classList.toggle('sel', x === b)); vis(); draw(); });
   $('#main').querySelectorAll('#tfields input, #tfields textarea, #tfields select, #tpap, #tstamp, #tlhtop, #tlhbot, #tguide').forEach(el => el.oninput = el.onchange = draw);

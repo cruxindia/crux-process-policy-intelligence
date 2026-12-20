@@ -149,17 +149,18 @@ async function vReview() {
   $('#main').innerHTML = '<div class="loading">Loading…</div>';
   try { await reviewStatus(true); } catch (e) { $('#main').innerHTML = `<div class="card empty">${E(e.message)}</div>`; return; }
   const depts = (S.meta.depts || []).filter(([k]) => canDept(k));
-  if (!S.rdept || !canDept(S.rdept)) S.rdept = (depts[0] || [])[0];
+  for (const [k, l] of [...depts]) if (S.docs.some(d => (d.x || []).includes(k) && !canDept(d.d))) depts.push(['x:' + k, l + ' – agreements, letters & forms elsewhere']);
+  if (!S.rdept || !depts.some(([k]) => k === S.rdept)) S.rdept = (depts[0] || [])[0];
   const filt = S.rfilt || 'todo';
-  const mine = S.docs.filter(d => d.d === S.rdept);
+  const mine = queueOf(S.rdept);
   const cnt = s => mine.filter(d => rvState(d.id) === s || (s === 'done' && ['approved', 'approved_comments'].includes(rvState(d.id)))).length;
   const todo = mine.filter(d => rvState(d.id) === 'todo'), done = cnt('done');
   const L = mine.filter(d => filt === 'all' || (filt === 'done' ? ['approved', 'approved_comments'].includes(rvState(d.id)) : rvState(d.id) === filt));
   const briefMin = todo.length * 3, fullMin = todo.reduce((a, d) => a + (d.rm || 4), 0);
   $('#main').innerHTML = `<h1>Review</h1><p class="mut">Each document opens as a one-minute brief with its flowchart, RACI, linked documents and laws beside it. Read the full text only where you need to, then approve or send comments. Click any reference to open it on the right.</p>
-    <div class="chips">${depts.map(([k, l]) => { const m = S.docs.filter(d => d.d === k), dn = m.filter(d => ['approved', 'approved_comments'].includes(rvState(d.id))).length;
+    <div class="chips">${depts.map(([k, l]) => { const m = queueOf(k), dn = m.filter(d => ['approved', 'approved_comments'].includes(rvState(d.id))).length;
       return `<button class="chip${k === S.rdept ? ' on' : ''}${dn === m.length && m.length ? ' done' : ''}" data-d="${k}"><b>${E(l)}</b><span class="n">${dn}/${m.length}</span></button>`; }).join('')}</div>
-    <div class="card"><div class="row"><b style="flex:1">${E(deptName(S.rdept))}: ${done} of ${mine.length} reviewed</b>${todo.length ? `<button class="btn" id="rvgo">${done ? 'Continue' : 'Start'} reviewing ▶</button>` : '<span class="tag ok">All reviewed</span>'}</div>
+    <div class="card"><div class="row"><b style="flex:1">${E(qName(S.rdept))}: ${done} of ${mine.length} reviewed</b>${todo.length ? `<button class="btn" id="rvgo">${done ? 'Continue' : 'Start'} reviewing ▶</button>` : '<span class="tag ok">All reviewed</span>'}</div>
       <div class="bar"><i style="width:${mine.length ? 100 * done / mine.length : 0}%"></i></div>
       <div class="small mut">${todo.length} to go · about ${briefMin} minutes using the briefs (${fullMin} minutes if every document were read in full) · ${cnt('changes')} sent back with changes</div></div>
     <div class="row noprint">${[['todo', 'To review'], ['changes', 'Changes requested'], ['done', 'Approved'], ['all', 'All']].map(([k, l]) => `<button class="chip${k === filt ? ' on' : ''}" data-f="${k}">${l}</button>`).join('')}</div>
@@ -173,12 +174,15 @@ function raciOf(d) {
   for (const [i, s] of (d.spec.sections || []).entries()) for (const b of s.blocks || []) if (b && b.t && (b.t.raci || (b.t.rows || []).flat().filter(v => /^[RACI](\/[RACI])*$/.test(String(v).trim())).length >= 3)) return { i, t: b.t };
   return null;
 }
+const queueOf = k => String(k || '').startsWith('x:') ? S.docs.filter(d => (d.x || []).includes(k.slice(2)) && !canDept(d.d)) : S.docs.filter(d => d.d === k);
+const qName = k => String(k || '').startsWith('x:') ? deptName(k.slice(2)) + ' – agreements, letters & forms elsewhere' : deptName(k);
 async function vReviewDoc(id) {
   document.body.classList.add('wide');
   $('#main').innerHTML = '<div class="loading">Loading ' + E(id) + '…</div>';
   let d; try { d = await getDoc(id); await reviewStatus(); loadLaws().catch(() => {}); } catch (e) { $('#main').innerHTML = `<div class="card empty">${E(e.message)}</div>`; return; }
   const sm = d.summary || {}, refs = d.refs || { laws: [], xref: [] };
-  const queue = S.docs.filter(x => x.d === d.dept), qi = queue.findIndex(x => x.id === id);
+  const qk = canDept(d.dept) ? d.dept : 'x:' + ((d.xdepts || []).find(canDept) || d.dept);
+  const queue = queueOf(qk), qi = queue.findIndex(x => x.id === id);
   const nextTodo = queue.slice(qi + 1).concat(queue.slice(0, qi)).find(x => rvState(x.id) === 'todo');
   const st = rvState(id), last = (d.reviews || [])[0];
   const secName = i => (i != null && d.spec.sections[i]) ? `§${i + 1}` : '';
@@ -187,11 +191,11 @@ async function vReviewDoc(id) {
   const lawsBy = {}; for (const l of refs.laws || []) { (lawsBy[l.law] ||= new Map()).set(l.ref || '', l); }
   const qs = S.qs.filter(q => (q.docs || []).includes(id));
   S.rvT0 = Date.now();
-  $('#main').innerHTML = `<div class="row noprint"><a href="#review" class="btn ghost sm">← ${E(deptName(d.dept))} queue</a><span class="small mut">${qi + 1} of ${queue.length}</span><span class="sp"></span>
+  $('#main').innerHTML = `<div class="row noprint"><a href="#review" class="btn ghost sm" onclick="S.rdept='${E(qk)}'">← ${E(qName(qk))} queue</a><span class="small mut">${qi + 1} of ${queue.length}</span><span class="sp"></span>
       ${qi > 0 ? `<a class="btn ghost sm" href="#review/${E(queue[qi - 1].id)}">‹ Previous</a>` : ''}${qi < queue.length - 1 ? `<a class="btn ghost sm" href="#review/${E(queue[qi + 1].id)}">Next ›</a>` : ''}</div>
     <div class="rv">
       <div class="rv-l">
-        <div class="card rvhead"><div class="ctl small mut">CRUX_${E(d.id)} · Version 1.${d.v - 1} · Owner: ${E(d.owner || '')} · ${sm.read_min || '–'} min to read in full</div><h1>${E(d.title)}</h1>
+        <div class="card rvhead"><div class="ctl small mut">CRUX_${E(d.id)} · Version 1.${d.v - 1} · Owner: ${E(d.owner || '')} · ${sm.read_min || '–'} min to read in full</div><h1>${E(d.title)}</h1>${window.COMMENTS ? '<div class="noprint" style="float:right;margin-top:-34px">' + COMMENTS.button() + '</div>' : ''}
           ${VERD[st] ? `<span class="tag ${VERD[st][0]}">${VERD[st][1]}${last ? ' – ' + E(last.by) + ', ' + when(last.at) : ''}</span>` : '<span class="tag">Not reviewed yet</span>'}</div>
         <div class="card brief"><div class="row"><b style="flex:1">Brief</b><span class="tag" title="How this brief was made">${E(sm.source || 'document text')}</span></div>
           <p class="gist">${linkRefs(E(sm.gist || ''), id)}</p>
@@ -241,8 +245,9 @@ async function vReviewDoc(id) {
   const mb = $('#mapbig'); if (mb) mb.onclick = () => { panel(); document.body.classList.add('sp-on'); P.stack = [{ map: id }]; $('#sptitle').textContent = id + ' · process map'; $('#spopen').href = '#documents/' + id; $('#spbody').innerHTML = `<div class="svgbig">${d.svg}</div>`; $('#spback').style.visibility = 'hidden'; };
   // full text, opened on demand; section jumps open it and scroll
   const full = $('#rvfull');
-  const ensureFull = () => { if (!$('#rvdoc').innerHTML) { $('#rvdoc').innerHTML = docHTML(d, true); wireRefs($('#rvdoc'), id); } full.open = true; };
+  const ensureFull = () => { if (!$('#rvdoc').innerHTML) { $('#rvdoc').innerHTML = docHTML(d, true); wireRefs($('#rvdoc'), id); if (window.COMMENTS) COMMENTS.attach($('#rvdoc'), id); } full.open = true; };
   full.addEventListener('toggle', () => { if (full.open) ensureFull(); });
+  const cbt = $('#cbtn'); if (cbt) cbt.onclick = () => { ensureFull(); COMMENTS.toggle(); };
   function wireJumps(box) { box.querySelectorAll('a.jump').forEach(a => a.onclick = ev => { ev.preventDefault(); ensureFull(); setTimeout(() => flash($('#rvdoc').querySelector(`[data-s="${a.dataset.j}"]`)), 50); }); }
   wireJumps($('#main')); wireRefs($('#main'), id);
   // comments

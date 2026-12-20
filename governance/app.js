@@ -52,20 +52,21 @@ function inl(s) {
 }
 
 /* ---------------- document rendering (same layout as the books) ---------------- */
-function blocks(bl, sn, svg) {
+function blocks(bl, sn, svg, si) {
   let h = '', k = 0;
-  for (const b of bl || []) {
+  const A = (bi, i) => si == null ? '' : ` data-a="${si}.${bi}${i == null ? '' : '.' + i}"`;   // line position for comments
+  for (const [bi, b] of (bl || []).entries()) {
     if (!b || typeof b !== 'object') continue;
-    if ('h2' in b) { k++; h += `<h3>${sn}.${k} ${inl(b.h2)}</h3>`; }
-    else if ('p' in b) h += `<p>${inl(b.p)}</p>`;
-    else if ('note' in b) h += `<div class="note">${inl(b.note)}</div>`;
-    else if ('b' in b) h += '<ul>' + b.b.map(x => `<li>${inl(x)}</li>`).join('') + '</ul>';
-    else if ('n' in b) h += '<ol>' + b.n.map(x => `<li>${inl(x)}</li>`).join('') + '</ol>';
+    if ('h2' in b) { k++; h += `<h3${A(bi)}>${sn}.${k} ${inl(b.h2)}</h3>`; }
+    else if ('p' in b) h += `<p${A(bi)}>${inl(b.p)}</p>`;
+    else if ('note' in b) h += `<div class="note"${A(bi)}>${inl(b.note)}</div>`;
+    else if ('b' in b) h += '<ul>' + b.b.map((x, i) => `<li${A(bi, i)}>${inl(x)}</li>`).join('') + '</ul>';
+    else if ('n' in b) h += '<ol>' + b.n.map((x, i) => `<li${A(bi, i)}>${inl(x)}</li>`).join('') + '</ol>';
     else if ('fig' in b) { if (svg) h += `<figure>${svg}<figcaption>Figure – ${inl(b.caption || '')}</figcaption></figure>`; }
     else if ('t' in b && b.t) {
       const t = b.t, cls = c => ({ R: 'rr', A: 'ra', C: 'rc', I: 'ri' })[String(c).trim().charAt(0).toUpperCase()] || '';
       h += '<div style="overflow-x:auto"><table><thead><tr>' + (t.cols || []).map(c => `<th>${inl(c)}</th>`).join('') + '</tr></thead><tbody>' +
-        (t.rows || []).map(r => '<tr>' + r.map((c, i) => t.raci && i ? `<td class="${cls(c)}">${E(c)}</td>` : `<td>${inl(c)}</td>`).join('') + '</tr>').join('') + '</tbody></table></div>';
+        (t.rows || []).map((r, ri) => `<tr${A(bi, ri)}>` + r.map((c, i) => t.raci && i ? `<td class="${cls(c)}">${E(c)}</td>` : `<td>${inl(c)}</td>`).join('') + '</tr>').join('') + '</tbody></table></div>';
     }
   }
   return h;
@@ -74,7 +75,7 @@ const LETTERHEAD = `<div class="lh"><img src="logo.png" alt="CRUX – You can ba
 function docHTML(d, compact) {
   const m = (d.spec && d.spec.meta) || {};
   let n = 0; S.renderSelf = d.id;
-  const secs = (d.spec.sections || []).map((s, i) => { n++; return `<h2 data-s="${i}">${n}. ${E(s.h)}</h2>` + blocks(s.blocks, n, d.svg); }).join('');
+  const secs = (d.spec.sections || []).map((s, i) => { n++; return `<h2 data-s="${i}">${n}. ${E(s.h)}</h2>` + blocks(s.blocks, n, d.svg, i); }).join('');
   S.renderSelf = null;
   const conf = S.qs.filter(q => (q.docs || []).includes(d.id) && S.ans[q.id]).map(q => `<div><b>${E(deptName(q.dept))}:</b> ${E(answerText(q, S.ans[q.id]))} <span class="mut small">· ${E(S.ans[q.id].by || '')}, ${when(S.ans[q.id].at)}</span></div>`).join('');
   return `<article class="doc">${compact ? '' : LETTERHEAD}<div class="ctl">CRUX_${E(d.id)} · Version 1.${d.v - 1}${d.v > 1 ? ` · updated ${when(d.u)} by ${E(d.by || '')}` : ''} · Owner: ${E(d.owner || m.owner || '')}</div><h1>${E(d.title)}</h1>
@@ -87,6 +88,8 @@ const docTitle = id => (S.dmap[id] || {}).t || id;
 const can = k => !!(S.me && S.me.can && S.me.can[k]);
 const scope = () => (S.me && S.me.scope) || [];
 const canDept = d => scope().includes(d);
+const inDept = (doc, k) => doc.d === k || (doc.x || []).includes(k);
+const canDocFull = d => canDept(d.dept) || (d.xdepts || []).some(canDept);
 const myDepts = () => (S.meta.depts || []).filter(([k]) => scope().includes(k));
 const dcfg = k => (S.deptCfg || []).find(d => d.key === k);
 function answerText(q, a) {
@@ -161,7 +164,7 @@ function tabs() {
 }
 function route(keep) {
   const h = location.hash.replace(/^#/, '') || 'questions', [v, a, b] = h.split('/');
-  S.view = v; tabs(); if (!(v === 'review' && a) && !(v === 'sign' && a === 'print' && b)) document.body.classList.remove('wide');
+  S.view = v; tabs(); if (window.COMMENTS) COMMENTS.detach(); if (!(v === 'review' && a) && !(v === 'sign' && a === 'print' && b)) document.body.classList.remove('wide');
   const y = keep ? scrollY : 0;
   const views = { questions: vQuestions, documents: () => a ? vDoc(a) : vDocuments(), books: () => a ? vBook(a, b) : vBooks(), changes: vChanges, admin: vAdmin, requests: () => a ? vRequest(+a) : vRequests(), sign: () => vSign(a, b), training: vTraining, progress: vProgress, mine: vMine,
     review: () => a ? ASSIST.vReviewDoc(a) : ASSIST.vReview(), laws: () => a ? ASSIST.vLaw(a) : ASSIST.vLaws() };
@@ -283,10 +286,11 @@ function review(qs) {
 /* ---------------- Documents ---------------- */
 function vDocuments() {
   const q = (S.dq || '').toLowerCase(), dep = S.dd || '';
-  const L = S.docs.filter(d => (!dep || d.d === dep) && (!q || (d.id + ' ' + d.t).toLowerCase().includes(q)));
+  const L = S.docs.filter(d => (!dep || inDept(d, dep)) && (!q || (d.id + ' ' + d.t).toLowerCase().includes(q)));
+  if (window.COMMENTS && !S.ccount) { S.ccount = 1; COMMENTS.counts().then(() => { if (S.view === 'documents' && !location.hash.split('/')[1]) vDocuments(); }); }
   $('#main').innerHTML = `<h1>Documents</h1><p class="mut">Every policy, procedure and form, always the current text. Highlighted values come from department answers.</p>
     <div class="row noprint"><input id="dq" placeholder="Search by title or ID" value="${E(S.dq || '')}" style="flex:2;min-width:200px"><select id="dd" style="flex:1;min-width:160px"><option value="">All my departments</option>${myDepts().map(([k, l]) => `<option value="${k}"${k === dep ? ' selected' : ''}>${E(l)}</option>`).join('')}</select></div>
-    <div class="card list" style="padding:6px 14px">${L.slice(0, 400).map(d => `<a class="it" href="#documents/${E(d.id)}"><span class="id">${E(d.id)}</span><span style="flex:1">${E(d.t)}</span>${d.c ? '<span class="tag live">changed live</span>' : ''}${d.v > 1 ? `<span class="tag">v1.${d.v - 1}</span>` : ''}${rvTag(d.id)}</a>`).join('') || '<div class="empty">Nothing matches.</div>'}</div>`;
+    <div class="card list" style="padding:6px 14px">${L.slice(0, 400).map(d => `<a class="it" href="#documents/${E(d.id)}"><span class="id">${E(d.id)}</span><span style="flex:1">${E(d.t)}</span>${d.c ? '<span class="tag live">changed live</span>' : ''}${d.v > 1 ? `<span class="tag">v1.${d.v - 1}</span>` : ''}${rvTag(d.id)}${window.COMMENTS ? COMMENTS.badge(d.id) : ''}</a>`).join('') || '<div class="empty">Nothing matches.</div>'}</div>`;
   const dq = $('#dq'); dq.oninput = () => { S.dq = dq.value; const p = dq.selectionStart; vDocuments(); const n = $('#dq'); n.focus(); n.setSelectionRange(p, p); };
   $('#dd').onchange = e => { S.dd = e.target.value; vDocuments(); };
   if (!S.rv && window.ASSIST) ASSIST.reviewStatus().then(() => { if (S.view === 'documents' && !location.hash.split('/')[1]) vDocuments(); }).catch(() => {});
@@ -301,13 +305,14 @@ async function getDoc(id) {
 async function vDoc(id) {
   $('#main').innerHTML = '<div class="loading">Loading ' + E(id) + '…</div>';
   let d; try { d = await getDoc(id); } catch (e) { $('#main').innerHTML = `<div class="card empty">${E(e.message)}</div>`; return; }
-  const can = canDept(d.dept);
+  const can = canDocFull(d);
   const hist = (d.history || []);
   $('#main').innerHTML = `<div class="row noprint"><a href="#documents" class="btn ghost sm">← All documents</a><span class="sp"></span>
-      ${can ? `<a class="btn ghost sm" href="#review/${E(id)}">Review this document</a><button class="btn sm" id="chg">Change this document</button>` : ''}<button class="btn ghost sm" onclick="print()">Print / PDF</button></div>
+      ${can ? `<a class="btn ghost sm" href="#review/${E(id)}">Review this document</a><button class="btn sm" id="chg">Change this document</button>` : ''}${window.COMMENTS ? COMMENTS.button() : ''}<button class="btn ghost sm" onclick="print()">Print / PDF</button></div>
     <div id="chgbox"></div>${docHTML(d)}
     ${hist.length ? `<div class="card hist noprint"><h2 style="margin-top:0">Versions</h2>${hist.map(h => `<div class="row"><span><b>v1.${h.v - 1}</b> · ${E(h.reason || '')} <span class="mut">– ${E(h.by || '')}, ${when(h.at)}</span></span><span class="sp"></span>${can && h.v !== d.v ? `<button class="btn link" data-undo="${h.v}">Restore this version</button>` : (h.v === d.v ? '<span class="tag ok">current</span>' : '')}</div>`).join('')}</div>` : ''}`;
   const c = $('#chg'); if (c) c.onclick = () => changeBox(d);
+  if (window.COMMENTS) { COMMENTS.attach($('#main article.doc'), id); COMMENTS.wireButton(); }
   $('#main').querySelectorAll('[data-undo]').forEach(b => b.onclick = async () => {
     if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Press again to restore'; return; }
     try { await rpc('gq_revert', { p_k: S.k, p_doc: id, p_version: +b.dataset.undo }); delete S.docCache[id]; S.dmap[id].v++; toast('Version restored'); vDoc(id); } catch (e) { toast(e.message, 5000); }
@@ -570,7 +575,7 @@ async function vRequests() {
     <div id="rform"></div>
     <div class="kpis"><div class="kpi"><b>${open.length}</b><span class="mut small">open</span></div><div class="kpi"><b>${L.filter(r => r.status === 'Done').length}</b><span class="mut small">applied</span></div><div class="kpi"><b>${L.length}</b><span class="mut small">all</span></div></div>
     <div class="chips" id="rtabs" style="margin:10px 0">${RGROUPS.map(([g, lb]) => { const n = g === 'all' ? L.length : L.filter(r => rgroup(r.kind) === g).length; return `<button class="chip${(S.reqTab || 'all') === g ? ' on' : ''}" data-g="${g}"${n || g === 'all' ? '' : ' disabled'}>${lb}<span class="n">${n}</span></button>`; }).join('')}</div>
-    <div class="card list" id="rlist" style="padding:6px 14px">${L.filter(r => (S.reqTab || 'all') === 'all' || rgroup(r.kind) === S.reqTab).map(r => `<a class="it" href="#requests/${r.id}"><span class="id">${E(r.ref)}</span><span style="flex:1"><b>${E(r.title)}</b><br><span class="small mut">${E(r.kind)} · ${r.dept === 'admin' ? 'Administration' : 'HR'}${r.raised_by ? ' · from ' + E(r.raised_by) : ''}</span></span>${r.src_ref ? `<span class="tag">${E(r.src_ref)}</span>` : ''}${r.restricted ? '<span class="tag bad" title="Visible to administrators only">confidential</span>' : ''}<span class="tag ${r.status === 'Done' ? 'ok' : r.status === 'Closed' ? '' : 'live'}">${E(r.status)}</span><span class="mut small">${when(r.at)}</span></a>`).join('') || '<div class="empty">No requests yet. Press “New request” to log the first one.</div>'}</div>`;
+    <div class="card list" id="rlist" style="padding:6px 14px">${L.filter(r => (S.reqTab || 'all') === 'all' || rgroup(r.kind) === S.reqTab).map(r => `<a class="it" href="#requests/${r.id}"><span class="id">${E(r.ref)}</span><span style="flex:1"><b>${E(r.title)}</b><br><span class="small mut">${E(r.kind)} · ${E(deptName(r.dept))}${r.raised_by ? ' · from ' + E(r.raised_by) : ''}</span></span>${r.src_ref ? `<span class="tag">${E(r.src_ref)}</span>` : ''}${r.restricted ? '<span class="tag bad" title="Visible to administrators only">confidential</span>' : ''}<span class="tag ${r.status === 'Done' ? 'ok' : r.status === 'Closed' ? '' : 'live'}">${E(r.status)}</span><span class="mut small">${when(r.at)}</span></a>`).join('') || '<div class="empty">No requests yet. Press “New request” to log the first one.</div>'}</div>`;
   $('#rnew').onclick = () => reqForm();
   $('#rtabs').querySelectorAll('[data-g]').forEach(b => b.onclick = () => { S.reqTab = b.dataset.g; vRequests(); });
 }
@@ -703,6 +708,12 @@ function wireFiles(r) {
     } catch (x) { $('#rfout').innerHTML = `<div class="res bad">${E(x.message)} Nothing else was lost.</div>`; } };
 }
 const REQ_PLAIN = s => ({ New: 'Submitted – waiting for management review', Analysing: 'Being reviewed', 'Ready to decide': 'Being reviewed', Building: 'Being drafted', 'Ready to apply': 'Draft ready for approval', Applying: 'Being applied', Done: 'Completed', Closed: 'Closed' }[s] || s);
+// a request started from comments shows the exact lines they were made on
+function commentsCard(r) {
+  const L = r.comments || []; if (r.src !== 'comment' || !L.length) return '';
+  const href = String(r.src_ref || '').startsWith('I-') ? `#sign/print/${E(r.src_ref)}` : `#documents/${E(r.src_ref)}`;
+  return `<div class="card"><b>From comments on <a href="${href}">${E(r.src_ref)}</a></b><ol class="small" style="margin:6px 0 0 18px">${L.map(c => `<li>${c.a && c.a.h ? `<span class="mut">${E(c.a.h)}</span> ` : ''}${c.a && c.a.q ? '“' + E(c.a.q.slice(0, 200)) + '” – ' : ''}<b>${E(c.body)}</b> <span class="mut">(${E(c.by || '')})</span></li>`).join('')}</ol></div>`;
+}
 function vRequestHod(r) {
   const a = r.analysis || {};
   $('#main').innerHTML = `<div class="row noprint"><a href="#requests" class="btn ghost sm">← All requests</a></div>
@@ -710,7 +721,7 @@ function vRequestHod(r) {
     <div class="card"><div class="row"><b style="flex:1">Status</b><span class="tag ${['Done', 'Closed'].includes(r.status) ? 'ok' : 'warn'}">${E(REQ_PLAIN(r.status))}</span></div>
       ${r.error && /waiting for AI/i.test(r.error) ? '<p class="small mut">Saved – waiting in the processing queue. It continues automatically.</p>' : ''}
       ${a.summary ? `<h3>Management's analysis</h3><p>${E(a.summary)}</p>` : ''}${r.comment ? `<h3>Comment</h3><p>${E(r.comment)}</p>` : ''}</div>
-    <div class="card"><b>What you submitted</b><p style="white-space:pre-wrap">${E(r.details)}</p></div>${filesCard(r)}
+    ${commentsCard(r)}<div class="card"><b>What you submitted</b><p style="white-space:pre-wrap">${E(r.details)}</p></div>${filesCard(r)}
     ${['Done', 'Closed'].includes(r.status) ? '' : `<div class="card noprint"><b>Add information</b><p class="small mut">Add a detail, a correction or the answer to a question from management. It is added to the request with your name and the time.</p>
       <textarea id="rai" placeholder="Type the additional information"></textarea><div class="row" style="margin-top:8px"><span class="sp"></span><button class="btn" id="raib">Add to request</button></div></div>`}`;
   wireFiles(r);
@@ -733,6 +744,7 @@ async function vRequest(id) {
     <div class="steps">${STEPS.map((x, i) => `<div class="st${i < st ? ' done' : i === st ? ' on' : ''}"><i>${i < st ? '✓' : i + 1}</i><span>${x}</span></div>`).join('')}</div>
     @@PROG@@<details class="card recv"${st === 0 && !busy ? ' open' : ''}><summary><b>Received</b> <span class="mut small">${E(r.details.slice(0, 140))}${r.details.length > 140 ? '…' : ''}</span></summary><p style="white-space:pre-wrap;margin:8px 0 0">${E(r.details)}</p></details>`;
   if (r.error) h += `<div class="res bad">${E(r.error)}</div>`;
+  h += commentsCard(r);
   let ph = '';
   if (busy) ph += `<div class="card prog"><div class="row"><b style="flex:1" id="plab">${E(busy.label)}</b><span class="mut small" id="ptime"></span></div><div class="pbar"><i id="pfill" style="width:${busy.pct}%"></i></div>
     <div class="small mut">It keeps running if you close this page. ${r.status === 'Analysing' ? 'Usually 20–40 seconds.' : r.status === 'Building' ? 'About 30 seconds for the materials, then about 20 seconds per document.' : 'About 30–60 seconds per document.'}</div></div>`;
