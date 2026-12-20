@@ -447,7 +447,7 @@
     if (n.k === 'gate') return '#ffb020';
     return DCOL[n.d] || '#8fb3ff';
   }
-  function gapCount(id) { U._gc = U._gc || {}; if (U._gc[id]) return U._gc[id]; const gs = (U.data.gaps || []).filter(g => g.nodes.includes(id) && g.status !== 'Resolved' && g.status !== 'Not a gap'); return (U._gc[id] = { n: gs.length, high: gs.some(g => g.pri === 'High') }); }
+  function gapCount(id) { U._gc = U._gc || {}; if (U._gc[id]) return U._gc[id]; const gs = (U.data.gaps || []).filter(g => g.nodes.includes(id) && !String(g.status).startsWith('Resolved') && g.status !== 'Not a gap'); return (U._gc[id] = { n: gs.length, high: gs.some(g => g.pri === 'High') }); }
   const SPR = {};
   function sprite(c) { if (SPR[c]) return SPR[c]; const s = document.createElement('canvas'); s.width = s.height = 64; const x = s.getContext('2d'), g = x.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, c); g.addColorStop(0.22, c); g.addColorStop(0.45, hexA(c, 0.28)); g.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = g; x.fillRect(0, 0, 64, 64); return (SPR[c] = s); }
   function hexA(c, a) {
@@ -705,7 +705,7 @@
       ${liveBlockAll()}
       <div class="up-sec"><h4>Departments</h4><div class="up-grid">${depts}</div></div>
       <div class="up-sec"><h4>Busiest hand-offs between departments</h4>${top.map(([k, n]) => `<div class="up-br"><span>${E(dName(k.split('→')[0]))}</span><i>→</i><span>${E(dName(k.split('→')[1]))}</span><b>${n}</b></div>`).join('') || '<p class="small mut">None visible to you.</p>'}</div>
-      <div class="up-sec"><h4>Process integrity</h4><p class="small">${gaps.length} gaps found in what you can see · <a href="#" id="upg">open the gap analysis</a></p></div>
+      <div class="up-sec"><h4>Process integrity</h4><p class="small">${gaps.filter(g => !String(g.status).startsWith('Resolved')).length} open gaps · ${gaps.filter(g => String(g.status).startsWith('Resolved')).length} fixed (proposed – confirm in review) · <a href="#" id="upg">open the gap analysis</a></p></div>
       <p class="small mut">Graph version ${E(d.build && d.build.version)} built ${E(dt(d.build && d.build.at))} from the live documents, the process register and the dependency register.</p>`;
     wirePanel(); const mob = window.innerWidth < 700; $('#unip').classList.toggle('peek', mob && !U.ovOpen); if (mob) $('#unip .up-h').onclick = () => { U.ovOpen = !U.ovOpen; $('#unip').classList.toggle('peek', !U.ovOpen); };
     $('#upg') && ($('#upg').onclick = e => { e.preventDefault(); setMode('gaps'); gapList(); });
@@ -835,7 +835,7 @@
       ${['rejected', 'returned', 'blocked'].filter(k => !has.has(k)).map(k => `<div class="b-miss">${B[k][0]}: not documented</div>`).join('')}
       <div class="b-miss">If the decision is delayed: ${(x.tat || []).length ? 'escalate when the TAT above is passed' : 'not documented'}</div></div></div>`;
   }
-  function gapsBlock(gs) { if (!gs || !gs.length) return ''; return `<div class="up-sec"><h4>Gaps found (${gs.length})</h4>${gs.slice(0, 8).map(g => `<button class="up-link" data-gap="${E(g.id)}"><b class="p-${E(g.pri)}">${E(g.pri)}</b> ${E(g.title)}<small>${E(g.id)} · ${E(g.status)}</small></button>`).join('')}</div>`; }
+  function gapsBlock(gs) { if (!gs || !gs.length) return ''; return `<div class="up-sec"><h4>Gaps and fixes (${gs.length})</h4>${gs.slice(0, 8).map(g => `<button class="up-link" data-gap="${E(g.id)}"><b class="p-${E(g.pri)}">${E(g.pri)}</b> ${E(g.title)}<small>${E(g.id)} · ${E(g.status)}</small></button>`).join('')}</div>`; }
   function edgesBlock(id) {
     const ins = U.data.edges.filter(e => e.b === id && e.k !== 'suggested'), outs = U.data.edges.filter(e => e.a === id && e.k !== 'suggested'), sug = U.data.edges.filter(e => (e.a === id || e.b === id) && e.k === 'suggested');
     const nm = x => U.N[x] ? (x.startsWith('D:') ? U.N[x].l + ' (restricted)' : x + ' ' + U.N[x].l) : x;
@@ -890,26 +890,28 @@
 
   /* ---------------- gaps view ---------------- */
   function gapList() {
-    const gs = U.data.gaps || [], P = $('#unip'), f = U.gf = U.gf || { pri: '', cls: '', st: '' };
-    const by = {}; gs.forEach(g => by[g.cls] = (by[g.cls] || 0) + 1);
-    const res = gs.filter(g => (!f.pri || g.pri === f.pri) && (!f.cls || String(g.cls) === f.cls) && (!f.st || g.status === f.st) && (!U.filt.dept || (g.depts || []).includes(U.filt.dept)));
+    const by = {}; (U.data.gaps || []).forEach(g => by[g.cls] = (by[g.cls] || 0) + 1);
+    const all = U.data.gaps || [], P = $('#unip'), f = U.gf = U.gf || { pri: '', cls: '', st: 'open' };
+    const isFix = g => String(g.status).startsWith('Resolved') || g.status === 'Not a gap', open = all.filter(g => !isFix(g)), fixed = all.filter(isFix);
+    const gs = f.st === 'open' ? open : f.st === 'fixed' ? fixed : all;
+    const res = gs.filter(g => (!f.pri || g.pri === f.pri) && (!f.cls || String(g.cls) === f.cls) && (!U.filt.dept || (g.depts || []).includes(U.filt.dept)));
     const can = g => U.data.me.mgmt || (g.depts || []).every(d => (U.data.me.scope || []).includes(d));
     P.innerHTML = `<button class="up-close" aria-label="Close">×</button><div class="up-h"><small>PROCESS INTEGRITY</small><h3>Gap & orphan analysis</h3></div>
-      <p class="small">${gs.length} gaps in what you can see. Each is found by a check of the documented data; nothing has been connected automatically. Suggested links are shown dashed and need validation.</p>
-      <div class="up-kpis">${['High', 'Medium', 'Low'].map(p => `<div><b class="p-${p}">${gs.filter(g => g.pri === p).length}</b>${p}</div>`).join('')}<div><b>${gs.filter(g => g.status === 'Resolved').length}</b>resolved</div></div>
+      <p class="small">${fixed.length} gaps were fixed in the documents on 20-Dec-2026 by evidence-based rules – each fix is in the document text and marked “proposed – confirm in review”. ${open.length} remain open for the departments to settle in review. Every check is re-run each time the web is rebuilt.</p>
+      <div class="up-kpis"><div><b class="p-High">${open.filter(g => g.pri === 'High').length}</b>open · high</div><div><b class="p-Medium">${open.filter(g => g.pri === 'Medium').length}</b>open · medium</div><div><b>${open.filter(g => g.pri === 'Low').length}</b>open · low</div><div><b class="r-green">${fixed.length}</b>fixed</div></div>
       <div class="up-filt"><select id="gfp"><option value="">All priorities</option>${['High', 'Medium', 'Low'].map(p => `<option${f.pri === p ? ' selected' : ''}>${p}</option>`).join('')}</select>
       <select id="gfc"><option value="">All types</option>${Object.keys(GAPCLS).filter(k => by[k]).map(k => `<option value="${k}"${f.cls === k ? ' selected' : ''}>${E(GAPCLS[k])} (${by[k]})</option>`).join('')}</select>
-      <select id="gfs"><option value="">Any status</option>${['Open – awaiting validation', 'Validated – to fix', 'In progress', 'Resolved', 'Not a gap'].map(s => `<option${f.st === s ? ' selected' : ''}>${E(s)}</option>`).join('')}</select></div>
+      <select id="gfs"><option value="open"${f.st === 'open' ? ' selected' : ''}>Open gaps (${open.length})</option><option value="fixed"${f.st === 'fixed' ? ' selected' : ''}>Fixed – confirm in review (${fixed.length})</option><option value="all"${f.st === 'all' ? ' selected' : ''}>All (${all.length})</option></select></div>
       <div class="up-gaps">${res.slice(0, 80).map(g => `<details class="up-gapd"${g.id === U.gapOpen ? ' open' : ''}><summary><b class="p-${E(g.pri)}">${E(g.pri)}</b> ${E(g.title)}<small>${E(g.id)} · ${E(GAPCLS[g.cls])} · ${E(dName(g.dept))} · ${E(g.status)}</small></summary>
         <dl class="up-dl tight"><dt>Affected</dt><dd>${g.nodes.map(x => `<button class="up-inline" data-go="${E(x)}">${E(x)}</button>`).join(' ')}</dd><dt>Why it matters</dt><dd>${E(g.det.why)}</dd><dt>Impact</dt><dd>${E(g.det.impact)}</dd>
         <dt>Recommended correction</dt><dd>${E(g.det.fix)}</dd><dt>Suggested owner</dt><dd>${E(g.det.owner)}</dd>${(g.det.up || []).length ? `<dt>Upstream</dt><dd>${g.det.up.map(E).join(', ')}</dd>` : ''}${(g.det.down || []).length ? `<dt>Downstream</dt><dd>${g.det.down.map(E).join(', ')}</dd>` : ''}
         <dt>Basis</dt><dd>${E(g.det.basis)}</dd><dt>Status</dt><dd>${E(g.status)}${g.snote ? ' – ' + E(g.snote) : ''}${g.sat ? ' <small>(' + E(dt(g.sat)) + ')</small>' : ''}</dd></dl>
-        ${can(g) ? `<div class="row"><select data-gs="${E(g.id)}">${['Open – awaiting validation', 'Validated – to fix', 'In progress', 'Resolved', 'Not a gap'].map(s => `<option${g.status === s ? ' selected' : ''}>${E(s)}</option>`).join('')}</select><button class="ubtn" data-gsave="${E(g.id)}">Save status</button><button class="ubtn" data-graise="${E(g.nodes[0])}">Raise a change</button></div>` : ''}</details>`).join('')}
+        ${can(g) ? `<div class="row"><select data-gs="${E(g.id)}">${['Open – awaiting validation', 'Validated – to fix', 'In progress', 'Resolved', 'Resolved – proposed fix applied (confirm in review)', 'Not a gap'].map(s => `<option${g.status === s ? ' selected' : ''}>${E(s)}</option>`).join('')}</select><button class="ubtn" data-gsave="${E(g.id)}">Save status</button><button class="ubtn" data-graise="${E(g.nodes[0])}">Raise a change</button></div>` : ''}</details>`).join('')}
         ${res.length > 80 ? `<p class="small mut">Showing 80 of ${res.length} – narrow with the filters.</p>` : ''}</div>`;
     wirePanel();
     P.querySelectorAll('select[id^=gf]').forEach(s => s.onchange = () => { f.pri = $('#gfp').value; f.cls = $('#gfc').value; f.st = $('#gfs').value; gapList(); });
     P.querySelectorAll('[data-gsave]').forEach(b => b.onclick = async () => { const id = b.dataset.gsave, st = P.querySelector(`[data-gs="${id}"]`).value, note = prompt('Note for this status (optional):') || '';
-      try { await rpc('gq_universe_gap', { p_k: S.k, p_id: id, p_status: st, p_note: note }); const g = gs.find(x => x.id === id); g.status = st; g.snote = note; g.sat = new Date().toISOString(); U._gc = {}; toast('Saved'); gapList(); } catch (e) { toast(e.message); } });
+      try { await rpc('gq_universe_gap', { p_k: S.k, p_id: id, p_status: st, p_note: note }); const g = all.find(x => x.id === id); g.status = st; g.snote = note; g.sat = new Date().toISOString(); U._gc = {}; toast('Saved'); gapList(); } catch (e) { toast(e.message); } });
     P.querySelectorAll('[data-graise]').forEach(b => b.onclick = () => raise(b.dataset.graise));
     const op = P.querySelector('details[open]'); if (op) op.scrollIntoView({ block: 'nearest' });
   }
