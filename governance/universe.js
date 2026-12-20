@@ -21,6 +21,10 @@
   const DCOL = { board: '#8fb3ff', comms: '#c4a5ff', finance: '#5eead4', hr: '#f9a8d4', ba: '#fcd34d', bd: '#7dd3fc', admin: '#a3e635', ops: '#38bdf8', legal: '#fda4af', tech: '#93c5fd' };
   const RAGC = { red: '#ff4d6d', amber: '#ffb020', green: '#2ee6a6', grey: '#7c8aa5' };
   const LIVE = '#ffe27a', CYAN = '#4fe3ff', BG0 = '#030814';
+  const ELC = { start: '#2ee6a6', end: '#ff7a90', decision: '#ffb020', document: '#c4a5ff', manual: '#dbe9ff', system: '#4fe3ff', automated: '#00ffd5', external: '#8a96b0' };
+  const ELN = { start: 'Start / trigger', end: 'End / outcome', decision: 'Decision', document: 'Document or record', manual: 'Manual work', system: 'Work done in a system', automated: 'Automated step', external: 'External party' };
+  const BKC = { approved: '#2ee6a6', rejected: '#ff4d6d', returned: '#ffb020', blocked: '#c084fc' };
+  const stp = n => (n.k === 'step' ? n.x : n.pub) || {};
   const LAYERS = ['L0', 'L1', 'L2', 'L3', 'L4', 'L5', 'L6', 'L7', 'L8', 'L9'];
   const LAYN = { L0: 'Constitution & code', L1: 'Policy', L2: 'Standard', L3: 'Department charter', L4: 'Process framework', L5: 'SOP / procedure', L6: 'Checklist / training', L7: 'Form / agreement', L8: 'Control card', L9: 'Register' };
   const GAPCLS = { 1: 'Orphan', 2: 'Missing hand-off', 3: 'Ownership / RACI', 4: 'Approval / decision', 5: 'Input or output undefined', 6: 'No TAT / escalation', 7: 'Circular dependency', 8: 'Duplicate / overlap', 9: 'Approval layers', 10: 'Dependency not referenced', 11: 'Bottleneck', 12: 'No closure / KPI', 13: 'Policy not in a workflow', 14: 'No owner / department' };
@@ -31,18 +35,38 @@
   const reduce = () => window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   const U = { data: null, N: {}, kids: {}, open: new Set(), sel: null, hover: null, mode: 'company', filt: { dept: '', layer: '', rag: '', live: false, risk: false, tat: '', owner: '' },
-    cam: { yaw: 0.35, pitch: -0.42, dist: 1650, tx: 0, ty: 0, tz: 0 }, goal: null, auto: true, raf: 0, t0: performance.now(), steps: {}, nodeCache: {}, edgeCache: {}, list: false, flat: false, tl: null, fps: 60, lastDraw: 0 };
+    cam: { yaw: 0.35, pitch: -0.42, dist: 1650, tx: 0, ty: 0, tz: 0 }, goal: null, auto: true, raf: 0, t0: performance.now(), flowOpen: new Set(), flowLoaded: new Set(), strand: {}, nodeCache: {}, edgeCache: {}, list: false, flat: false, tl: null, fps: 60, lastDraw: 0 };
   window.UNIVERSE = { view, stop, refreshLive };
 
   /* ---------------- data ---------------- */
   async function load(force) {
     if (U.data && !force) return U.data;
     const d = await rpc('gq_universe', { p_k: S.k });
-    U.data = d; U.N = {}; U.kids = {};
-    for (const n of d.nodes) { U.N[n.id] = n; (U.kids[n.p] = U.kids[n.p] || []).push(n.id); }
-    for (const k in U.kids) U.kids[k].sort((a, b) => (U.N[a].o ?? 0) - (U.N[b].o ?? 0) || a.localeCompare(b));
+    U.data = d; U.edgeIds = new Set(d.edges.map(e => e.id)); index();
     U.live = d.live; liveIndex(); health(); layout(true);
     return d;
+  }
+  function index() {
+    const d = U.data; U.N = {}; U.kids = {};
+    for (const n of d.nodes) { U.N[n.id] = n; (U.kids[n.p] = U.kids[n.p] || []).push(n.id); }
+    for (const k in U.kids) U.kids[k].sort((a, b) => (U.N[a].o ?? 0) - (U.N[b].o ?? 0) || a.localeCompare(b));
+    U.strand = {}; U.pf = {};
+    for (const n of d.nodes) if (n.k === 'process') {
+      const pf = n.pub && n.pub.pf, fw = pf && U.N[pf] ? (U.kids[pf] || []).filter(x => U.N[x].k === 'step') : [];
+      if (pf && U.N[pf]) { U.pf[n.id] = pf; U.N[pf].hideDoc = fw.length > 0; }
+      U.strand[n.id] = fw.length ? fw : (U.kids[n.id] || []).filter(x => U.N[x].k === 'pstep');
+      U.strand[n.id].forEach(x => U.N[x].proc = n.id);
+    }
+    U.out = {}; for (const e of d.edges) if (e.k === 'step' || e.k === 'pflow') (U.out[e.a] = U.out[e.a] || []).push(e);
+  }
+  async function loadFlow(id) {
+    if (U.flowLoaded.has(id)) return; U.flowLoaded.add(id);
+    try {
+      const f = await rpc('gq_universe_flow', { p_k: S.k, p_id: id });
+      for (const s of f.steps || []) if (!U.N[s.id]) U.data.nodes.push({ id: s.id, k: 'step', p: s.p, l: s.l, o: s.o, d: s.d, ds: [s.d], ok: true, x: s.x, pub: {} });
+      for (const e of f.edges || []) if (!U.edgeIds.has(e.id)) { U.edgeIds.add(e.id); U.data.edges.push({ id: e.id, k: 'step', a: e.a, b: e.b, lb: e.lb, bk: e.bk, x: false }); }
+      index(); (f.docs || []).forEach(x => U.flowOpen.add(x)); health(); relayout(); if (U.sel) panel();
+    } catch (e) { U.flowLoaded.delete(id); toast(e.message); }
   }
   async function refreshLive() {
     if (!U.data || document.hidden) return;
@@ -100,43 +124,88 @@
   /* ---------------- layout (3D) ---------------- */
   function deptIdx(k) { return U.data.depts.findIndex(d => d.key === k); }
   function layout(first) {
-    const N = U.N, nd = U.data.depts.length;
-    const P = (id, x, y, z) => { const n = N[id]; if (!n) return; n.tx = x; n.ty = y; n.tz = z; if (first || n.x3 === undefined) { const p = N[n.p]; n.x3 = p && p.x3 !== undefined ? p.x3 : x; n.y3 = p && p.y3 !== undefined ? p.y3 : y; n.z3 = p && p.z3 !== undefined ? p.z3 : z; } };
+    const N = U.N, nd = U.data.depts.length, UP = [0, 1, 0];
+    const P = (id, x, y, z) => { const n = N[id]; if (!n) return; n.tx = x; n.ty = y; n.tz = z; if (first || n.x3 === undefined) { const p = N[n.p]; const q = p && p.x3 !== undefined ? p : null; n.x3 = q ? q.x3 : x; n.y3 = q ? q.y3 : y; n.z3 = q ? q.z3 : z; } };
+    const pos = id => N[id] && N[id].tx !== undefined ? [N[id].tx, N[id].ty, N[id].tz] : null;
+    // lay a flow out as a strand: main path along dir, branches to the side
+    const strand = (ids, base, dir, side, step, up) => {
+      const main = ids.filter(x => { const t = N[x].x || N[x].pub || {}; return t.main !== false; });
+      const placed = {}, cnt = {}; let k = 0;
+      for (const x of ids) {
+        const n = N[x], t = n.x || n.pub || {};
+        if (t.main === false && t.pre && placed[t.pre]) {
+          const b = placed[t.pre], c = cnt[t.pre] = (cnt[t.pre] || 0) + 1, sg = c % 2 ? 1 : -1, w = 30 + Math.floor((c - 1) / 2) * 22;
+          const p = [b[0] + side[0] * w * sg + dir[0] * 10, b[1] + up * (16 + c * 4), b[2] + side[2] * w * sg + dir[2] * 10]; placed[x] = p; P(x, ...p);
+        } else {
+          const p = [base[0] + dir[0] * step * (k + 1), base[1] + dir[1] * step * (k + 1) + Math.sin(k * 0.9) * 6, base[2] + dir[2] * step * (k + 1)]; placed[x] = p; P(x, ...p); k++;
+        }
+      }
+      return placed;
+    };
     P('CRUX', 0, 0, 0);
     U.data.depts.forEach((d, i) => { const a = i / nd * TAU; P('D:' + d.key, Math.cos(a) * 330, Math.sin(i * 2.1) * 26, Math.sin(a) * 330); N['D:' + d.key].ang = a; });
     for (const d of U.data.depts) {
       const a0 = N['D:' + d.key].ang, ps = (U.kids['D:' + d.key] || []).filter(id => N[id].k === 'process');
-      const cols = Math.max(1, Math.ceil(ps.length / 3));
-      ps.forEach((id, j) => { const row = j % 3, col = Math.floor(j / 3), a = a0 + (cols > 1 ? (col / (cols - 1) - 0.5) * 0.46 : 0) + (row - 1) * 0.03; const r = 600 + row * 78; P(id, Math.cos(a) * r, (row - 1) * 46 + Math.sin(j) * 10, Math.sin(a) * r); N[id].ang = a; });
+      ps.forEach((id, j) => {
+        const a = a0 + (ps.length > 1 ? (j / (ps.length - 1) - 0.5) * 0.5 : 0), yl = ((j % 3) - 1) * 62 + (j % 2 ? 14 : -14);
+        P(id, Math.cos(a) * 440, yl, Math.sin(a) * 440); N[id].ang = a;
+        const dir = [Math.cos(a), 0, Math.sin(a)], side = [-Math.sin(a), 0, Math.cos(a)];
+        strand(U.strand[id] || [], [Math.cos(a) * 440, yl, Math.sin(a) * 440], dir, side, 31, 1);
+      });
       const cl = (U.kids['D:' + d.key] || []).filter(id => N[id].k === 'cluster');
-      cl.forEach((id, j) => { const L = N[id].pub.layer || 'L5', li = LAYERS.indexOf(L), a = a0 + (cl.length > 1 ? (j / (cl.length - 1) - 0.5) * 0.36 : 0); P(id, Math.cos(a) * 455, 150 - li * 36, Math.sin(a) * 455); N[id].ang = a; });
+      cl.forEach((id, j) => { const L = N[id].pub.layer || 'L5', li = LAYERS.indexOf(L), a = a0 + (cl.length > 1 ? (j / (cl.length - 1) - 0.5) * 0.42 : 0); P(id, Math.cos(a) * 225, -70 - li * 26, Math.sin(a) * 225); N[id].ang = a; });
     }
+    // documents of a document group: ring under the group
     for (const id of Object.keys(U.kids)) {
-      const par = N[id]; if (!par || !['process', 'cluster'].includes(par.k)) continue;
-      const ds = U.kids[id].filter(x => N[x].k === 'doc'); const r = Math.min(170, 46 + ds.length * 5.5), a0 = par.ang || 0;
-      ds.forEach((x, j) => { const a = j / ds.length * TAU, L = (N[x].pub && N[x].pub.layer) || 'L5', li = LAYERS.indexOf(L);
-        const ox = Math.cos(a) * r, oz = Math.sin(a) * r * 0.6; P(x, par.tx + ox * Math.cos(a0) - oz * Math.sin(a0) * 0.2 + Math.cos(a0) * 70, par.ty + (li - 5) * 16 + Math.sin(a * 2) * 8, par.tz + ox * Math.sin(a0) + oz * Math.cos(a0) + Math.sin(a0) * 70); N[x].ang = a0; });
+      const par = N[id]; if (!par || par.k !== 'cluster') continue;
+      const ds = U.kids[id].filter(x => N[x].k === 'doc'); const r = Math.min(150, 40 + ds.length * 4.5);
+      ds.forEach((x, j) => { const a = j / ds.length * TAU; P(x, par.tx + Math.cos(a) * r, par.ty - 30 - (j % 3) * 10, par.tz + Math.sin(a) * r); N[x].ang = par.ang; });
     }
-    for (const n of U.data.nodes) if (n.k === 'gate') {
-      const par = N[n.p]; if (!par) continue; const gs = U.kids[n.p].filter(x => N[x].k === 'gate'), j = gs.indexOf(n.id), a = j / gs.length * TAU;
-      P(n.id, par.tx + Math.cos(a) * 34, par.ty + 22 + Math.sin(a) * 10, par.tz + Math.sin(a) * 34);
+    // documents of an opened process: each SOP rises from the framework step it details, with its own flow going up
+    for (const pid of Object.keys(U.strand)) {
+      if (!U.open.has(pid)) continue;
+      const pr = N[pid], a = pr.ang || 0, dir = [Math.cos(a), 0, Math.sin(a)], side = [-Math.sin(a), 0, Math.cos(a)];
+      const docs = ((pr.x && pr.x.docs) || []).filter(x => N[x] && x !== U.pf[pid] && !N[x].hideDoc && N[x].k === 'doc');
+      const byBase = {};
+      for (const x of docs) { const at = (N[x].x && N[x].x.attach && N[x].x.attach[pid]) || null; const b = at && N[at] && N[at].tx !== undefined ? at : pid; (byBase[b] = byBase[b] || []).push(x); }
+      for (const [b, list] of Object.entries(byBase)) {
+        const bp = pos(b) || pos(pid);
+        list.forEach((x, q) => {
+          const off = (q - (list.length - 1) / 2) * 58;
+          const dp = [bp[0] + side[0] * off, bp[1] + 62, bp[2] + side[2] * off]; P(x, ...dp); N[x].ang = a; N[x].base = b;
+          const st = (U.kids[x] || []).filter(y => N[y].k === 'step');
+          strand(st, dp, [dir[0] * 0.18, 1, dir[2] * 0.18], side, 27, 0.4);
+          const recs = U.data.nodes.filter(r => r.k === 'doc' && r.x && r.x.rec === x);
+          recs.forEach((r, k) => { const e = st.length ? pos(st[st.length - 1]) : dp; P(r.id, e[0] + dir[0] * (26 + k * 18), e[1] + 8, e[2] + dir[2] * (26 + k * 18)); N[r.id].ang = a; });
+        });
+      }
     }
-    for (const [doc, st] of Object.entries(U.steps)) {
-      const par = N[doc]; if (!par) continue;
-      st.forEach((s, j) => { s.tx = par.tx + Math.cos(par.ang || 0) * (60 + j * 34); s.ty = par.ty - 40 - (j % 2) * 18; s.tz = par.tz + Math.sin(par.ang || 0) * (60 + j * 34); if (s.x3 === undefined) { s.x3 = par.tx; s.y3 = par.ty; s.z3 = par.tz; } });
+    // a document opened on its own (from a group or search): its flow rises above it
+    for (const doc of U.flowOpen) {
+      const n = N[doc]; if (!n || n.base || n.tx === undefined) continue;
+      const a = n.ang || 0, st = (U.kids[doc] || []).filter(y => N[y].k === 'step');
+      strand(st, [n.tx, n.ty, n.tz], [Math.cos(a) * 0.2, 1, Math.sin(a) * 0.2], [-Math.sin(a), 0, Math.cos(a)], 27, 0.4);
     }
+    for (const n of U.data.nodes) if (n.k === 'gate') { const p = N[n.p]; if (p && p.tx !== undefined) P(n.id, p.tx, p.ty + 20, p.tz); }
+    for (const n of U.data.nodes) if (n.k === 'doc' && !U.open.has(n.p)) n.base = n.base && U.open.has(N[n.base] && N[n.base].proc) ? n.base : null;
   }
-
   /* ---------------- visibility, filters & aggregated edges ---------------- */
   function isVis(id) {
     const n = U.N[id]; if (!n) return false;
     if (n.k === 'company' || n.k === 'dept' || n.k === 'process') return true;
+    if (n.k === 'pstep') return (U.strand[n.p] || []).includes(id);
+    if (n.k === 'step') { if (n.proc) return true; return U.flowOpen.has(n.p) && isVis(n.p); }
     if (n.k === 'cluster') return U.open.has(n.p);
-    if (n.k === 'doc') return U.open.has(n.p) && isVis(n.p);
-    if (n.k === 'gate') return (U.open.has(n.p) || U.mode === 'blockers' && U.open.has(U.N[n.p] && U.N[n.p].p)) && isVis(n.p);
+    if (n.k === 'doc') {
+      if (n.hideDoc) return false;
+      if (n.x && n.x.rec && isVis(n.x.rec) && U.flowOpen.has(n.x.rec)) return true;
+      for (const pid of (n.x && n.x.procs) || []) if (U.open.has(pid)) return true;
+      if (U.N[n.p] && U.N[n.p].k === 'process' && U.open.has(n.p)) return true;
+      return U.open.has(n.p) && isVis(n.p);
+    }
     return false;
   }
-  function rep(id) { let x = id; while (x && !isVis(x)) x = U.N[x] ? U.N[x].p : null; return x; }
+  function rep(id) { let x = id; while (x && !isVis(x)) { const n = U.N[x]; x = n ? (n.k === 'doc' && n.hideDoc ? (n.p || null) : n.p) : null; } return x; }
   function match(n) {
     const mm = U.mm && U.mm.get(n.id); if (mm !== undefined) return mm;
     const r = match0(n); if (U.mm) U.mm.set(n.id, r); return r;
@@ -157,23 +226,28 @@
     e2e: ['handover'], raci: ['handover', 'flow'], time: ['flow', 'handover'], rag: ['flow', 'handover', 'requires'], blockers: ['flow', 'handover'], deps: ['flow', 'handover', 'requires', 'controls', 'interface', 'suggested'], gaps: ['flow', 'handover', 'requires', 'suggested'] };
   function aggEdges() {
     const kinds = MODE_EDGES[U.mode] || MODE_EDGES.company, M = new Map();
+    const first = id => { const s = U.strand[id]; if (s && s.length) return s[0]; const st = (U.kids[id] || []).filter(x => U.N[x].k === 'step'); return st.length && U.flowOpen.has(id) ? st[0] : id; };
+    const last = id => { const s = U.strand[id] && U.strand[id].length ? U.strand[id] : (U.flowOpen.has(id) ? (U.kids[id] || []).filter(x => U.N[x].k === 'step') : []);
+      if (!s.length) return id; const ends = s.filter(x => ((U.N[x].x || U.N[x].pub || {}).t) === 'end' && ((U.N[x].x || {}).main !== false)); return ends.length ? ends[ends.length - 1] : s[s.length - 1]; };
+    const put = (a, b, e, extra) => { if (!a || !b || a === b) return; const key = a + '>' + b; let g = M.get(key); if (!g) { g = Object.assign({ a, b, n: 0, ids: [], k: e.k, x: false, sug: false, h: false }, extra || {}); M.set(key, g); } g.n++; if (g.ids.length < 40 && e.id) g.ids.push(e.id); if (e.x) g.x = true; if (e.h) g.h = true; };
     for (const e of U.data.edges) {
+      if (e.k === 'step' || e.k === 'pflow') { if (isVis(e.a) && isVis(e.b)) put(e.a, e.b, e, { k: 'step', lb: e.lb, bk: e.bk }); continue; }
       if (!kinds.includes(e.k)) continue;
       if (U.mode === 'bridges' && !e.x) continue;
       let a = rep(e.a), b = rep(e.b); if (!a || !b || a === b) continue;
       if (U.mode === 'bridges' && !U.sel) { a = 'D:' + U.N[a].d; b = 'D:' + U.N[b].d; if (!U.N[a] || !U.N[b] || a === b) continue; }
-      else if ((U.mode === 'company' || U.mode === 'rag') && e.k !== 'handover' && !U.sel) { if (!e.x) continue; a = 'D:' + U.N[a].d; b = 'D:' + U.N[b].d; if (U.N[a] === undefined || U.N[b] === undefined || a === b) continue; }
-      const key = a + '>' + b; let g = M.get(key);
-      if (!g) { g = { a, b, n: 0, ids: [], k: e.k, x: false, sug: true, h: false }; M.set(key, g); }
-      g.n++; if (g.ids.length < 40) g.ids.push(e.id); if (e.x) g.x = true; if (e.k !== 'suggested') g.sug = false; if (e.h) g.h = true;
-      if (['flow', 'handover'].includes(e.k)) g.k = e.k;
+      else if ((U.mode === 'company' || U.mode === 'rag') && e.k !== 'handover' && !U.sel && !(U.N[a].k === 'doc' && U.N[b].k === 'doc')) { if (!e.x) continue; a = 'D:' + U.N[a].d; b = 'D:' + U.N[b].d; if (!U.N[a] || !U.N[b] || a === b) continue; }
+      // hand-offs connect the end of one flow to the start of the next
+      const A = U.N[a], B = U.N[b];
+      if ((A.k === 'process' || (A.k === 'doc' && U.flowOpen.has(a))) && (B.k === 'process' || (B.k === 'doc' && U.flowOpen.has(b)))) { put(last(a), first(b), e, { k: e.k, hand: true }); continue; }
+      put(a, b, e, { k: e.k, sug: e.k === 'suggested', ref: e.k === 'reference' });
     }
-    for (const st of Object.values(U.steps)) { if (!st.length || !isVis(st.doc)) continue;
-      M.set(st.doc + '>' + st[0].id, { a: st.doc, b: st[0].id, n: 1, ids: [], k: 'flow', x: false, sug: false, h: false });
-      for (const s of st) for (const o of s.out) M.set(s.id + '>' + o.to, { a: s.id, b: o.to, n: 1, ids: [], k: 'flow', x: false, sug: false, h: false, lab: o.label }); }
+    // pins: a process to its first step; an opened document to its first step and to the framework step it details
+    for (const [pid, st] of Object.entries(U.strand)) if (st.length) put(pid, st[0], { k: 'pin' }, { k: 'pin' });
+    for (const n of U.vis || []) if (n.k === 'doc') { const st = (U.kids[n.id] || []).filter(x => U.N[x].k === 'step'); if (st.length && U.flowOpen.has(n.id)) put(n.id, st[0], { k: 'pin' }, { k: 'pin' }); if (n.base && isVis(n.base)) put(n.base, n.id, { k: 'pin' }, { k: 'pin', link: true }); if (n.x && n.x.rec && isVis(n.x.rec)) put(last(n.x.rec), n.id, { k: 'pin' }, { k: 'pin', link: true }); }
     U.E = [...M.values()];
   }
-  function visNodes() { const out = []; for (const n of U.data.nodes) if (isVis(n.id)) out.push(n); for (const st of Object.values(U.steps)) if (st.length && isVis(st.doc)) for (const s of st) out.push(s); return out; }
+  function visNodes() { const out = []; for (const n of U.data.nodes) if (isVis(n.id)) out.push(n); return out; }
   function relayout() { layout(false); U.vis = visNodes(); aggEdges(); }
 
   /* ---------------- view ---------------- */
@@ -287,35 +361,41 @@
   function pan(dx, dy) { const c = U.cam, s = c.dist / 900, cy = Math.cos(c.yaw), sy = Math.sin(c.yaw); c.tx -= (dx * cy) * s; c.tz -= (dx * sy) * s; c.ty += dy * s * Math.cos(c.pitch); c.goal = null; }
   function zoom(f) { U.cam.dist = Math.max(160, Math.min(4200, U.cam.dist * f)); U.cam.goal = null; }
   function home(instant) {
-    U.sel = null; U.open.clear(); U.steps = {}; U.filt = { dept: '', layer: '', rag: '', live: false, risk: false, tat: '', owner: '' };
-    U.cam.goal = { tx: 0, ty: 0, tz: 0, dist: window.innerWidth < 700 ? 1450 : 1650, pitch: U.flat ? -1.5699 : -0.42 }; if (instant) Object.assign(U.cam, U.cam.goal), U.cam.goal = null;
-    U.auto = !reduce(); relayout(); overview(); crumbs(); if (U.mode !== 'company' && U.mode !== 'gaps') {} filterBadge();
+    U.sel = null; U.open.clear(); U.flowOpen.clear(); U.filt = { dept: '', layer: '', rag: '', live: false, risk: false, tat: '', owner: '' };
+    U.cam.goal = { tx: 0, ty: 0, tz: 0, dist: window.innerWidth < 700 ? 1600 : 1750, pitch: U.flat ? -1.5699 : -0.5 }; if (instant) Object.assign(U.cam, U.cam.goal), U.cam.goal = null;
+    U.auto = !reduce(); relayout(); overview(); crumbs(); filterBadge();
     history.replaceState(null, '', '#universe/' + U.mode);
   }
-  function back() { if (!U.sel) return home(); const n = U.N[U.sel] || stepById(U.sel); const p = n && (n.p || n.doc); if (p && p !== 'CRUX') focus(p); else home(); }
-  function openTo(id) { let x = U.N[id] ? U.N[id].p : null; const chain = []; while (x && x !== 'CRUX') { chain.push(x); x = U.N[x] ? U.N[x].p : null; } chain.reverse().forEach(c => U.open.add(c)); }
-  function expand(id, on) { const n = U.N[id]; if (!n) return; if (on) { openTo(id); U.open.add(id); } else { U.open.delete(id); for (const x of [...U.open]) { let y = U.N[x] && U.N[x].p; while (y) { if (y === id) { U.open.delete(x); break; } y = U.N[y] && U.N[y].p; } } if (U.steps[id]) delete U.steps[id]; } relayout(); }
-  function toggle(id) { if (stepById(id)) return; const n = U.N[id]; if (!n) return; if (n.k === 'doc') { if (U.steps[id]) { delete U.steps[id]; U.open.delete(id); relayout(); } else showSteps(id); return; } if (!U.kids[id] || n.k === 'gate') return select(id); expand(id, !U.open.has(id)); }
-  function select(id) { U.sel = id; const n = U.N[id]; if (n && (n.k === 'dept' || n.k === 'process' || n.k === 'cluster') && !U.open.has(id) && U.kids[id]) expand(id, true); if (n && n.k === 'gate') { openTo(id); relayout(); } panel(); crumbs(); fly(id); history.replaceState(null, '', '#universe/' + U.mode + '/' + encodeURIComponent(id)); }
+  function back() { if (!U.sel) return home(); const n = U.N[U.sel]; const p = n && (n.proc || n.p); if (p && p !== 'CRUX') focus(p); else home(); }
+  function openTo(id) { const n0 = U.N[id]; let x = n0 ? (n0.k === 'step' ? (n0.proc || n0.p) : n0.p) : null; const chain = [];
+    if (n0 && n0.k === 'step' && !n0.proc) U.flowOpen.add(n0.p);
+    while (x && x !== 'CRUX') { chain.push(x); const n = U.N[x]; x = n ? n.p : null; } chain.reverse().forEach(c => { if (U.N[c] && U.N[c].k !== 'doc') U.open.add(c); }); }
+  function expand(id, on) { const n = U.N[id]; if (!n) return; if (on) { openTo(id); U.open.add(id); if (n.k === 'process') loadFlow(id); } else { U.open.delete(id); for (const x of [...U.open]) { let y = U.N[x] && U.N[x].p; while (y) { if (y === id) { U.open.delete(x); break; } y = U.N[y] && U.N[y].p; } } if (n.k === 'process') for (const d of (n.x && n.x.docs) || []) if (U.N[d] && U.N[d].base) U.flowOpen.delete(d); } relayout(); }
+  function toggle(id) {
+    const n = U.N[id]; if (!n || n.k === 'step' || n.k === 'pstep') return id && select(id);
+    if (n.k === 'doc') { if (U.flowOpen.has(id)) { U.flowOpen.delete(id); relayout(); } else showSteps(id); return; }
+    if (n.k === 'process') { if (U.open.has(id)) expand(id, false); else { expand(id, true); loadFlow(id); } return; }
+    if (!U.kids[id] || n.k === 'gate') return select(id);
+    expand(id, !U.open.has(id));
+  }
+  function select(id) { U.sel = id; const n = U.N[id]; if (n && (n.k === 'dept' || n.k === 'cluster') && !U.open.has(id) && U.kids[id]) expand(id, true); if (n && n.k === 'process' && !U.open.has(id)) expand(id, true); if (n && (n.k === 'gate' || n.k === 'step')) { openTo(id); relayout(); } panel(); crumbs(); fly(id); history.replaceState(null, '', '#universe/' + U.mode + '/' + encodeURIComponent(id)); }
   function focus(id, instant) { openTo(id); relayout(); select(id); if (instant && U.cam.goal) { Object.assign(U.cam, U.cam.goal); U.cam.goal = null; } }
-  function fly(id) { const n = U.N[id] || stepById(id); if (!n) return; const d = { company: 1650, dept: 900, process: 620, cluster: 620, doc: 380, gate: 300, step: 300 }[n.k] || 600; U.cam.goal = { tx: n.tx ?? n.x3, ty: n.ty ?? n.y3, tz: n.tz ?? n.z3, dist: window.innerWidth < 700 ? d * 1.1 : d }; U.auto = false; }
-  function stepById(id) { if (!id || !String(id).startsWith('S:')) return null; for (const st of Object.values(U.steps)) for (const s of st) if (s.id === id) return s; return null; }
+  function fly(id) { const n = U.N[id]; if (!n || n.tx === undefined) return;
+    const pid = n.k === 'process' ? id : (n.k === 'step' || n.k === 'pstep') ? (n.proc || (n.k === 'pstep' ? n.p : null)) : null;
+    if (pid && U.strand[pid] && U.strand[pid].length) {   // look along the process: its flow runs left to right, SOP flows rise above it
+      const ids = [pid, ...U.strand[pid]].concat(((U.N[pid].x && U.N[pid].x.docs) || []).filter(x => U.N[x] && U.N[x].base)), pts = ids.map(x => U.N[x]).filter(q => q && q.tx !== undefined);
+      const c = pts.reduce((m, q) => [m[0] + q.tx / pts.length, m[1] + q.ty / pts.length, m[2] + q.tz / pts.length], [0, 0, 0]);
+      const span = Math.max(...pts.map(q => Math.hypot(q.tx - c[0], q.ty - c[1], q.tz - c[2])));
+      const tgt = n.k === 'process' ? c : [n.tx, n.ty, n.tz];
+      let yaw = (U.N[pid].ang || 0); while (yaw - U.cam.yaw > Math.PI) yaw -= TAU; while (U.cam.yaw - yaw > Math.PI) yaw += TAU;
+      U.cam.goal = { tx: tgt[0], ty: tgt[1], tz: tgt[2], yaw, pitch: -0.32, dist: n.k === 'process' ? Math.max(520, span * 2.3) * (window.innerWidth < 700 ? 1.3 : 1) : 360 }; U.auto = false; return;
+    } const d = { company: 1750, dept: 950, process: 720, cluster: 620, doc: 460, gate: 300, step: 330, pstep: 420 }[n.k] || 600; U.cam.goal = { tx: n.tx, ty: n.ty, tz: n.tz, dist: window.innerWidth < 700 ? d * 1.1 : d }; U.auto = false; }
+  function stepById(id) { const n = U.N[id]; return n && (n.k === 'step' || n.k === 'pstep') ? n : null; }
   async function showSteps(doc) {
     const n = U.N[doc]; if (!n || !n.ok) return;
-    try {
-      const d = U.nodeCache[doc] || (U.nodeCache[doc] = await rpc('gq_universe_node', { p_k: S.k, p_id: doc }));
-      const dg = d.dg || {}, nodes = (dg.nodes || []).filter(x => x && x.id);
-      if (!nodes.length) { toast('This document has no process map yet.'); return; }
-      // order steps along the main flow
-      const out = {}; (dg.edges || []).forEach(e => (out[e.from] = out[e.from] || []).push(e)); const order = [], seen = new Set();
-      const start = nodes.find(x => String(x.kind).toLowerCase() === 'start') || nodes[0];
-      const walk = id => { if (seen.has(id)) return; seen.add(id); order.push(id); (out[id] || []).forEach(e => walk(e.to)); }; walk(start.id); nodes.forEach(x => walk(x.id));
-      const st = order.map(id => nodes.find(x => x.id === id)).map((x, j) => ({ id: 'S:' + doc + ':' + x.id, sid: x.id, k: 'step', doc, p: doc, l: x.label, lane: x.lane, kind: String(x.kind || 'task').toLowerCase(), j, ok: true, d: n.d,
-        out: (out[x.id] || []).map(e => ({ to: 'S:' + doc + ':' + e.to, label: e.label || '' })) }));
-      st.doc = doc; U.steps[doc] = st; U.open.add(doc); openTo(doc); relayout(); select(doc);
-    } catch (e) { toast(e.message); }
+    if (!n.x || !n.x.steps) { toast('This document has no process map yet.'); return; }
+    openTo(doc); await loadFlow(doc); U.flowOpen.add(doc); relayout(); select(doc);
   }
-
   /* ---------------- search & filters ---------------- */
   function search() {
     const q = $('#unis').value.trim().toLowerCase(), box = $('#unisr');
@@ -353,7 +433,12 @@
   function col(n) { const k = U.cc && U.cc.get(n.id); if (k) return k; const c = col0(n); if (U.cc) U.cc.set(n.id, c); return c; }
   function col0(n) {
     if (n.k === 'company') return CYAN;
-    if (n.k === 'step') return n.kind === 'decision' ? '#ffb020' : n.kind === 'end' ? '#ff7a90' : n.kind === 'start' ? '#8fb3ff' : '#cfe8ff';
+    if (n.k === 'step' || n.k === 'pstep') {
+      const t = stp(n), doc = n.k === 'step' ? n.p : null;
+      if (U.mode === 'raci') { const w = t.lane || t.by || (doc && U.N[doc] && U.N[doc].x && U.N[doc].x.tag && U.N[doc].x.tag.A); return w ? hashCol(w) : '#53607a'; }
+      if ((U.mode === 'rag' || U.mode === 'gaps' || U.mode === 'time') && doc && U.N[doc]) { if (U.mode === 'rag') { const h = U.H[doc]; return h ? RAGC[h.rag] : RAGC.grey; } if (U.mode === 'gaps') { const g = gapCount(doc); return g.high ? '#ff4d6d' : g.n ? '#ffb020' : '#2ee6a6'; } return U.N[doc].x && U.N[doc].x.tat ? '#4fe3ff' : '#4a5670'; }
+      return ELC[t.t === 'task' ? t.m : t.t] || '#dbe9ff';
+    }
     const h = U.H && U.H[n.id];
     if (U.mode === 'rag' || U.mode === 'blockers') { if (n.k === 'gate') return '#ffb020'; return h ? RAGC[h.rag] : (n.ok === false ? '#3a4660' : RAGC.grey); }
     if (U.mode === 'raci') { const a = n.x && n.x.tag && n.x.tag.A; return a ? hashCol(a) : '#53607a'; }
@@ -411,22 +496,25 @@
       const a = U.N[e.a] || stepById(e.a), b = U.N[e.b] || stepById(e.b), pa = P.get(e.a), pb = P.get(e.b); if (!pa || !pb || !a || !b) continue;
       const dim = (!match(a) || !match(b)) ? 0.12 : selRel && !(selRel.has(e.a) && selRel.has(e.b)) ? 0.16 : 1;
       const w = Math.min(4, 0.6 + Math.log2(1 + e.n) * 0.7) * (e.x ? 1.25 : 1);
-      const base = e.sug ? '#9aa7c7' : e.x ? CYAN : '#6f8fd8';
-      const al = (e.sug ? 0.35 : e.x ? 0.55 : 0.32) * dim * fog(pa.d, pb.d);
-      x.strokeStyle = hexA(base, al); x.lineWidth = w; x.setLineDash(e.sug ? [4, 5] : e.h ? [2, 4] : []);
+      const isStep = e.k === 'step', isPin = e.k === 'pin';
+      const base = isStep ? (BKC[e.bk] || '#9fc2ff') : isPin ? '#7f93b8' : e.ref ? '#8a96b0' : e.sug ? '#9aa7c7' : e.hand ? '#7ff0ff' : e.x ? CYAN : '#6f8fd8';
+      const al = (isStep ? 0.85 : isPin ? 0.35 : e.ref ? 0.25 : e.sug ? 0.35 : e.hand ? 0.75 : e.x ? 0.55 : 0.32) * dim * fog(pa.d, pb.d);
+      x.strokeStyle = hexA(base, al); x.lineWidth = isStep ? Math.max(1, 1.4 * Math.min(1.6, pa.s)) : isPin ? 1 : e.hand ? 1.8 : w; x.setLineDash(isPin ? [2, 3] : e.ref ? [1, 4] : e.sug ? [4, 5] : e.h ? [2, 4] : []);
       x.beginPath(); x.moveTo(pa.x, pa.y);
       let cx = null, cy = null;
-      if (e.x && (a.k === 'dept' || a.k === 'process' || b.k === 'dept' || b.k === 'process')) { const mx = (a.x3 + b.x3) / 2 * 0.55, my = (a.y3 + b.y3) / 2 + 120 + Math.hypot(a.x3 - b.x3, a.z3 - b.z3) * 0.12, mz = (a.z3 + b.z3) / 2 * 0.55; const pm = proj(mx, my, mz); if (pm) { cx = pm.x; cy = pm.y; } }
+      if (!isStep && !isPin && (e.hand || e.x) && (e.hand || a.k === 'dept' || a.k === 'process' || b.k === 'dept' || b.k === 'process')) { const mx = (a.x3 + b.x3) / 2 * 0.55, my = (a.y3 + b.y3) / 2 + 120 + Math.hypot(a.x3 - b.x3, a.z3 - b.z3) * 0.12, mz = (a.z3 + b.z3) / 2 * 0.55; const pm = proj(mx, my, mz); if (pm) { cx = pm.x; cy = pm.y; } }
       if (cx !== null) x.quadraticCurveTo(cx, cy, pb.x, pb.y); else x.lineTo(pb.x, pb.y);
       x.stroke(); if (dim > 0.5) U.drawnE.push([e, pa, pb, cx, cy]);
+      if (isStep && dim > 0.5 && pa.s > 0.45) { const ang = Math.atan2(pb.y - (cy ?? pa.y), pb.x - (cx ?? pa.x)), rr2 = 6 * Math.min(1.4, pb.s), bx = pb.x - Math.cos(ang) * 6 * pb.s, by = pb.y - Math.sin(ang) * 6 * pb.s; x.fillStyle = hexA(base, al); x.beginPath(); x.moveTo(bx, by); x.lineTo(bx - Math.cos(ang - 0.45) * rr2, by - Math.sin(ang - 0.45) * rr2); x.lineTo(bx - Math.cos(ang + 0.45) * rr2, by - Math.sin(ang + 0.45) * rr2); x.closePath(); x.fill();
+        if (e.lb && pa.s > 0.9) { const mx = (pa.x + pb.x) / 2, my = (pa.y + pb.y) / 2; x.font = '600 9.5px "Segoe UI",Arial,sans-serif'; const tw = x.measureText(e.lb).width + 8; x.fillStyle = 'rgba(3,10,26,.85)'; rr(x, mx - tw / 2, my - 7, tw, 14, 7); x.fill(); x.fillStyle = BKC[e.bk] || '#cfe0ff'; x.textBaseline = 'middle'; x.fillText(e.lb, mx - tw / 2 + 4, my); } }
       if (U.mode === 'bridges' && a.k === 'dept' && b.k === 'dept' && dim > 0.5 && e.n > 2) { const mx = cx !== null ? 0.25 * pa.x + 0.5 * cx + 0.25 * pb.x : (pa.x + pb.x) / 2, my = cx !== null ? 0.25 * pa.y + 0.5 * cy + 0.25 * pb.y : (pa.y + pb.y) / 2; x.font = '600 10px "Segoe UI",Arial,sans-serif'; x.fillStyle = 'rgba(4,12,30,.8)'; const tw = x.measureText(String(e.n)).width + 8; rr(x, mx - tw / 2, my - 8, tw, 16, 8); x.fill(); x.fillStyle = '#bff6ff'; x.textBaseline = 'middle'; x.fillText(String(e.n), mx - tw / 2 + 4, my); }
-      if (motion && !lowPerf && dim > 0.5 && !e.sug && parts.length < 420) parts.push([pa, pb, cx, cy, e]);
+      if (motion && !lowPerf && dim > 0.5 && !e.sug && !e.ref && !isPin && parts.length < 520) parts.push([pa, pb, cx, cy, e]);
     }
     x.setLineDash([]);
     // flow particles (direction = hand-over direction)
     if (parts.length) {
       for (const [pa, pb, cx, cy, e] of parts) {
-        const k = Math.min(3, 1 + Math.floor(Math.log2(1 + e.n))), sp = e.x ? 0.00018 : 0.00012;
+        const k = e.k === 'step' ? 1 : Math.min(3, 1 + Math.floor(Math.log2(1 + e.n))), sp = e.k === 'step' ? 0.00035 : e.x ? 0.00018 : 0.00012;
         for (let i = 0; i < k; i++) {
           const u = ((t * sp) + i / k + (hashN(e.a + e.b) % 100) / 100) % 1;
           let px, py; if (cx !== null) { const v = 1 - u; px = v * v * pa.x + 2 * v * u * cx + u * u * pb.x; py = v * v * pa.y + 2 * v * u * cy + u * u * pb.y; } else { px = pa.x + (pb.x - pa.x) * u; py = pa.y + (pb.y - pa.y) * u; }
@@ -440,7 +528,7 @@
     const labels = [];
     for (const n of order) {
       const p = P.get(n.id), m = match(n), dim = !m ? 0.18 : selRel && !selRel.has(n.id) ? 0.35 : 1;
-      const base = { company: 30, dept: 15, process: 8.5, cluster: 7, doc: 4.6, gate: 4.2, step: 4.4 }[n.k] || 5;
+      const base = { company: 30, dept: 15, process: 9.5, cluster: 7, doc: 5.4, gate: 4.2, step: 5, pstep: 5 }[n.k] || 5;
       let r = Math.max(1.6, base * p.s * 1.0); if (n.k === 'company') r = Math.max(14, r);
       const c = col(n), fo = fog(p.d) * dim;
       x.globalAlpha = fo;
@@ -449,11 +537,22 @@
       x.fillStyle = n.ok === false ? '#1b2540' : hollow ? 'rgba(8,16,40,.92)' : hexA(c, 0.9);
       x.strokeStyle = hexA(c, 1); x.lineWidth = n.id === U.sel ? 2.4 : 1.2;
       x.beginPath();
-      if (n.k === 'gate' || (n.k === 'step' && n.kind === 'decision')) { x.moveTo(p.x, p.y - r * 1.25); x.lineTo(p.x + r * 1.25, p.y); x.lineTo(p.x, p.y + r * 1.25); x.lineTo(p.x - r * 1.25, p.y); x.closePath(); }
+      const st = (n.k === 'step' || n.k === 'pstep') ? stp(n) : null, shp = st ? (st.t === 'task' ? st.m : st.t) : null;
+      if (n.k === 'gate' || shp === 'decision') { x.moveTo(p.x, p.y - r * 1.3); x.lineTo(p.x + r * 1.3, p.y); x.lineTo(p.x, p.y + r * 1.3); x.lineTo(p.x - r * 1.3, p.y); x.closePath(); }
+      else if (shp === 'start') { rr(x, p.x - r * 1.5, p.y - r * 0.75, r * 3, r * 1.5, r * 0.75); }
+      else if (shp === 'end') { x.arc(p.x, p.y, r * 0.95, 0, TAU); x.moveTo(p.x + r * 0.5, p.y); x.arc(p.x, p.y, r * 0.5, 0, TAU); }
+      else if (shp === 'document') { const w = r * 1.1; x.moveTo(p.x - w, p.y - w); x.lineTo(p.x + w * 0.45, p.y - w); x.lineTo(p.x + w, p.y - w * 0.45); x.lineTo(p.x + w, p.y + w); x.lineTo(p.x - w, p.y + w); x.closePath(); }
+      else if (shp === 'system') { rr(x, p.x - r * 0.9, p.y - r * 0.9, r * 1.8, r * 1.8, r * 0.35); }
+      else if (shp === 'automated') { for (let i = 0; i < 6; i++) { const a = i / 6 * TAU; x[i ? 'lineTo' : 'moveTo'](p.x + Math.cos(a) * r, p.y + Math.sin(a) * r); } x.closePath(); }
+      else if (shp === 'external') { x.setLineDash([2, 2]); x.arc(p.x, p.y, r * 0.8, 0, TAU); }
+      else if (n.k === 'doc') { const w = r * 0.85; x.moveTo(p.x - w, p.y - w * 1.2); x.lineTo(p.x + w * 0.4, p.y - w * 1.2); x.lineTo(p.x + w, p.y - w * 0.6); x.lineTo(p.x + w, p.y + w * 1.2); x.lineTo(p.x - w, p.y + w * 1.2); x.closePath(); }
       else if (n.k === 'process') { for (let i = 0; i < 6; i++) { const a = i / 6 * TAU + Math.PI / 6; x[i ? 'lineTo' : 'moveTo'](p.x + Math.cos(a) * r, p.y + Math.sin(a) * r); } x.closePath(); }
       else if (n.k === 'cluster') { x.rect(p.x - r * 0.8, p.y - r * 0.8, r * 1.6, r * 1.6); }
       else x.arc(p.x, p.y, r * (n.k === 'company' ? 0.55 : 0.62), 0, TAU);
-      x.fill(); x.stroke();
+      x.fill(); x.stroke(); x.setLineDash([]);
+      if (shp === 'automated' && p.s > 0.6) { x.fillStyle = '#031022'; x.font = `700 ${Math.max(7, r * 1.1)}px Arial`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('⚙', p.x, p.y + 0.5); x.textAlign = 'left'; }
+      if (shp === 'system' && p.s > 0.6) { x.strokeStyle = '#031022'; x.lineWidth = 1; x.strokeRect(p.x - r * 0.45, p.y - r * 0.35, r * 0.9, r * 0.6); }
+      if (st && st.rec && shp !== 'document') { x.fillStyle = '#c4a5ff'; x.fillRect(p.x + r * 0.7, p.y - r * 1.3, r * 0.7, r * 0.85); }
       if (n.k === 'company') core(x, p, r, t);
       if (n.k === 'dept') { x.strokeStyle = hexA(c, 0.5); x.lineWidth = 1; x.beginPath(); x.arc(p.x, p.y, r * 1.05 + Math.sin(t / 700 + hashN(n.id)) * (motion ? 1.5 : 0), 0, TAU); x.stroke(); }
       // health ring (RAG modes): solid = verified, dashed = predicted
@@ -467,8 +566,8 @@
       if (n.id === U.sel) { x.strokeStyle = '#ffffff'; x.lineWidth = 1.4; x.setLineDash([3, 3]); x.beginPath(); x.arc(p.x, p.y, r * 1.2 + 7, (t / 900) % TAU, (t / 900) % TAU + TAU * 0.8); x.stroke(); x.setLineDash([]); }
       x.globalAlpha = 1;
       // label policy: always depts/company; processes when close or relevant; docs when expanded parent and close
-      const want = n.k === 'dept' || n.k === 'company' || n.id === U.sel || n.id === U.hover || (selRel && selRel.has(n.id) && n.k !== 'gate') ||
-        (n.k === 'process' && (p.s > 0.62 || U.mode === 'e2e' || U.mode === 'raci')) || (n.k === 'cluster' && p.s > 0.6) || ((n.k === 'doc' || n.k === 'step') && p.s > 1.0) || (n.k === 'gate' && p.s > 1.6);
+      const want = n.k === 'dept' || n.k === 'company' || n.id === U.sel || n.id === U.hover || (selRel ? selRel.has(n.id) && n.k !== 'gate' && (n.k !== 'step' && n.k !== 'pstep' || p.s > 0.55) : false) || (!selRel && (
+        (n.k === 'process' && (p.s > 0.5 || U.mode === 'e2e')) || (n.k === 'cluster' && p.s > 0.6) || (n.k === 'doc' && p.s > 0.8) || ((n.k === 'step' || n.k === 'pstep') && p.s > 1.05) || (n.k === 'gate' && p.s > 1.6)));
       if (want && m) labels.push([n, p, r, fo]);
     }
     // labels with collision avoidance
@@ -478,7 +577,8 @@
       const isD = n.k === 'dept' || n.k === 'company', fs = isD ? (small ? 11 : 12.5) : (small ? 10 : 11.5);
       x.font = `${isD ? 700 : 500} ${fs}px "Segoe UI",Inter,Roboto,Arial,sans-serif`;
       let txt = n.k === 'dept' ? n.l.toUpperCase() : n.k === 'process' ? n.id + '  ' + n.l : n.k === 'doc' ? n.id + '  ' + n.l : n.k === 'company' ? 'CRUX' : n.l;
-      const maxw = isD ? 230 : n.id === U.sel ? 320 : 210; while (x.measureText(txt).width > maxw && txt.length > 8) txt = txt.slice(0, -2); if (txt !== (n.k === 'dept' ? n.l.toUpperCase() : txt)) {}
+      if ((n.k === 'step' || n.k === 'pstep') && txt.length > 46 && n.id !== U.sel) txt = txt.slice(0, 44) + '…';
+      const maxw = isD ? 230 : n.id === U.sel ? 320 : (n.k === 'step' || n.k === 'pstep') ? 190 : 210; while (x.measureText(txt).width > maxw && txt.length > 8) txt = txt.slice(0, -2); if (txt !== (n.k === 'dept' ? n.l.toUpperCase() : txt)) {}
       if (x.measureText(txt).width >= maxw) txt += '…';
       const w = x.measureText(txt).width + 12, hh = fs + 8, lx = p.x + (n.k === 'company' ? -w / 2 : r + 6), ly = p.y + (n.k === 'company' ? r + 16 : 0);
       const bx = [lx, ly - hh / 2, w, hh]; if (n.id !== U.sel && boxes.some(b => b[0] < bx[0] + bx[2] && b[0] + b[2] > bx[0] && b[1] < bx[1] + bx[3] && b[1] + b[3] > bx[1])) continue;
@@ -529,17 +629,19 @@
     const k = 18; for (const [a, b, sx, sy] of [[10, 10, 1, 1], [W - 10, 10, -1, 1], [10, H - 10, 1, -1], [W - 10, H - 10, -1, -1]]) { x.beginPath(); x.moveTo(a, b + sy * k); x.lineTo(a, b); x.lineTo(a + sx * k, b); x.stroke(); }
   }
   function relSet() {
-    if (!U.sel) return null; const s = new Set([U.sel]); const n = U.N[U.sel] || stepById(U.sel);
-    if (n && n.p) s.add(n.p);
-    for (const e of U.E) { if (e.a === U.sel) s.add(e.b); if (e.b === U.sel) s.add(e.a); }
-    for (const k of U.kids[U.sel] || []) s.add(k);
-    if (U.steps[U.sel]) for (const st of U.steps[U.sel]) s.add(st.id);
-    if (n && n.k === 'step') { s.add(n.doc); for (const st of U.steps[n.doc] || []) s.add(st.id); }
-    s.add('CRUX'); return s;
+    if (!U.sel) return null; const s = new Set([U.sel, 'CRUX']); const n = U.N[U.sel]; if (!n) return s;
+    const addStrand = pid => { (U.strand[pid] || []).forEach(x => s.add(x)); s.add(pid); for (const d of (U.N[pid] && U.N[pid].x && U.N[pid].x.docs) || []) if (U.N[d]) { s.add(d); (U.kids[d] || []).forEach(x => s.add(x)); } };
+    if (n.k === 'process') addStrand(n.id);
+    if (n.k === 'step' || n.k === 'pstep') { if (n.proc) addStrand(n.proc); else { s.add(n.p); (U.kids[n.p] || []).forEach(x => s.add(x)); const d = U.N[n.p]; if (d && d.base) s.add(d.base); } }
+    if (n.k === 'doc') { (U.kids[n.id] || []).forEach(x => s.add(x)); if (n.base) s.add(n.base); }
+    if (n.k === 'dept') for (const k of U.kids[n.id] || []) { s.add(k); if (U.N[k].k === 'process') addStrand(k); }
+    if (n.p) s.add(n.p);
+    const base = new Set(s); for (const e of U.E) { if (e.k === 'step' || e.k === 'pin') continue; if (base.has(e.a)) s.add(e.b); else if (base.has(e.b)) s.add(e.a); }
+    return s;
   }
   function hit(mx, my) {
     let best = null, bd = 1e9;
-    for (const n of U.vis || []) { const p = U.P && U.P.get(n.id); if (!p) continue; const base = { company: 30, dept: 15, process: 8.5, cluster: 7, doc: 4.6, gate: 4.2, step: 4.4 }[n.k] || 5; const r = Math.max(9, base * p.s * 1.1 + 6); const d = Math.hypot(p.x - mx, p.y - my); if (d < r && d - (n.k === 'dept' ? 4 : 0) < bd) { bd = d; best = n.id; } }
+    for (const n of U.vis || []) { const p = U.P && U.P.get(n.id); if (!p) continue; const base = { company: 30, dept: 15, process: 9.5, cluster: 7, doc: 5.4, gate: 4.2, step: 5, pstep: 5 }[n.k] || 5; const r = Math.max(9, base * p.s * 1.1 + 6); const d = Math.hypot(p.x - mx, p.y - my); if (d < r && d - (n.k === 'dept' ? 4 : 0) < bd) { bd = d; best = n.id; } }
     return best;
   }
   function hitEdge(mx, my) {
@@ -568,14 +670,14 @@
     const c = $('#unimini'); if (!c) return; const x = c.getContext('2d'); x.clearRect(0, 0, 150, 150); x.fillStyle = 'rgba(4,12,30,.75)'; x.beginPath(); x.arc(75, 75, 74, 0, TAU); x.fill();
     x.strokeStyle = hexA(CYAN, 0.3); x.beginPath(); x.arc(75, 75, 74, 0, TAU); x.stroke();
     const s = 75 / 900;
-    for (const n of U.vis || []) { if (n.k === 'gate' || n.k === 'step') continue; const px = 75 + n.x3 * s, pz = 75 + n.z3 * s; x.fillStyle = col(n); x.globalAlpha = n.k === 'doc' ? 0.6 : 1; x.beginPath(); x.arc(px, pz, n.k === 'dept' ? 3.5 : n.k === 'company' ? 4 : n.k === 'process' ? 1.8 : 1.1, 0, TAU); x.fill(); }
+    for (const n of U.vis || []) { if (n.k === 'gate' || n.k === 'step' || n.k === 'pstep') continue; const px = 75 + n.x3 * s, pz = 75 + n.z3 * s; x.fillStyle = col(n); x.globalAlpha = n.k === 'doc' ? 0.6 : 1; x.beginPath(); x.arc(px, pz, n.k === 'dept' ? 3.5 : n.k === 'company' ? 4 : n.k === 'process' ? 1.8 : 1.1, 0, TAU); x.fill(); }
     x.globalAlpha = 1;
     const cx = 75 + U.cam.tx * s, cz = 75 + U.cam.tz * s, a = U.cam.yaw, v = Math.min(70, U.cam.dist * s * 0.55);
     x.strokeStyle = '#fff'; x.lineWidth = 1.2; x.beginPath(); x.moveTo(cx, cz); x.lineTo(cx + Math.sin(a - 0.45) * v, cz - Math.cos(a - 0.45) * v); x.moveTo(cx, cz); x.lineTo(cx + Math.sin(a + 0.45) * v, cz - Math.cos(a + 0.45) * v); x.stroke();
   }
 
   /* ---------------- panels ---------------- */
-  const kindName = n => ({ company: 'Company', dept: 'Department', process: 'End-to-end process', cluster: 'Document group', doc: (n.pub && LAYN[n.pub.layer]) || 'Document', gate: 'Decision gate', step: 'Process step' }[n.k] || n.k);
+  const kindName = n => ({ company: 'Company', dept: 'Department', process: 'End-to-end process', cluster: 'Document group', doc: (n.pub && LAYN[n.pub.layer]) || 'Document', gate: 'Decision gate', step: 'Process step', pstep: 'End-to-end process step' }[n.k] || n.k);
   const dName = k => (U.data.depts.find(d => d.key === k) || {}).label || k;
   const ragTxt = h => ({ red: 'Red', amber: 'Amber', green: 'Green', grey: 'Awaiting validation' }[h.rag]) + (h.rag === 'grey' ? '' : h.basis === 'actual' ? ' (verified)' : ' (predicted)');
   function ragBlock(id) {
@@ -597,7 +699,7 @@
     const top = [...bridgeN.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
     const red = Object.entries(H).filter(([id, h]) => h.basis === 'actual' && h.rag === 'red' && U.N[id] && U.N[id].k === 'doc');
     $('#unip').innerHTML = `<div class="up-h"><small>COMPANY</small><h3>How Crux works</h3></div>
-      <p class="small">Departments sit on the inner ring, their end-to-end processes on the outer rings. Light threads are hand-offs; bright arcs cross between departments. Gold pulses show work happening now. Open a department or process to go deeper.</p>
+      <p class="small">Every end-to-end process is drawn as its flow – start, steps, decisions and end – fanning out from the department that owns it. Bright arcs hand the outcome of one process to the start of the next. Open a process to see the SOP flows that carry out each step, with their records; open any step for who does it, how (manual, in a system or automated) and what comes next. Gold pulses show work happening now.</p>
       <div class="up-kpis"><div><b>${d.depts.length}</b>departments</div><div><b>43</b>processes</div><div><b>${s.bridges ?? '–'}</b>cross-dept hand-offs</div><div><b>${(s.nodes && s.nodes.gate) ?? '–'}</b>decision gates</div></div>
       ${red.length ? `<div class="up-sec"><h4 class="r">Critical now (verified)</h4>${red.slice(0, 6).map(([id, h]) => `<button class="up-link" data-go="${E(id)}"><b>${E(id)}</b> ${E(U.N[id].l)}<small>${E(h.ev[0].why)}</small></button>`).join('')}</div>` : ''}
       ${liveBlockAll()}
@@ -643,13 +745,24 @@
         <div class="up-sec">${ds.map(x => `<button class="up-link" data-go="${x}"><b>${x}</b> ${E(U.N[x].l)}${U.liveUp[x] ? ' <em class="lv">●</em>' : ''}</button>`).join('')}</div>`;
       return wirePanel();
     }
-    if (n.k === 'step') {
-      const doc = U.N[n.doc], nx = n.out.map(o => [stepById(o.to), o.label]).filter(x => x[0]);
-      P.innerHTML = head + `<p class="small">Step ${n.j + 1} of ${(U.steps[n.doc] || []).length} in <button class="up-inline" data-go="${E(n.doc)}">${E(n.doc)} ${E(doc.l)}</button></p>
-        <dl class="up-dl"><dt>Who does it</dt><dd>${E(n.lane || 'Not shown in the map')} ${n.lane ? '<small>(Responsible – lane of the process map)</small>' : ''}</dd>
-        <dt>Accountable</dt><dd>${E((doc.x && doc.x.tag && doc.x.tag.A) || 'Not documented')} ${doc.x && doc.x.tag && n.lane && doc.x.tag.A !== n.lane ? '<small>(ownership changes from the step to the accountable role)</small>' : '<small>(from the document RACI)</small>'}</dd>
-        <dt>Type</dt><dd>${E({ start: 'Trigger / input', end: 'End / output', decision: 'Decision', task: 'Activity', document: 'Record / document', external: 'External party' }[n.kind] || n.kind)}</dd>
-        <dt>Goes next</dt><dd>${nx.map(([s, l]) => `<button class="up-inline" data-go="${E(s.id)}">${l ? '<b>' + E(l) + '</b> → ' : ''}${E(s.l)}</button>`).join('<br>') || 'Process ends here'}</dd></dl>`;
+    if (n.k === 'step' || n.k === 'pstep') {
+      const t = stp(n), doc = n.k === 'step' ? U.N[n.p] : null, pid = n.proc || (n.k === 'pstep' ? n.p : (doc && (doc.base ? U.N[doc.base] && U.N[doc.base].proc : (doc.x && doc.x.procs || [])[0])));
+      const nx = (U.data.edges || []).filter(e => e.a === n.id && (e.k === 'step' || e.k === 'pflow')).map(e => [U.N[e.b], e.lb, e.bk]).filter(x => x[0]);
+      const pv = (U.data.edges || []).filter(e => e.b === n.id && (e.k === 'step' || e.k === 'pflow')).map(e => [U.N[e.a], e.lb]).filter(x => x[0]);
+      const sib = n.k === 'step' ? (U.kids[n.p] || []).filter(x => U.N[x].k === 'step') : (U.kids[n.p] || []).filter(x => U.N[x].k === 'pstep');
+      const recs = doc ? U.data.nodes.filter(r => r.k === 'doc' && r.x && r.x.rec === doc.id) : [];
+      const live = doc && (U.act[doc.id] || []);
+      const shp = t.t === 'task' ? t.m : t.t;
+      P.innerHTML = head + `<div class="up-el"><span class="el el-${E(shp)}"></span><b>${E(ELN[shp] || shp)}</b>${t.t === 'task' ? '' : ` · ${E(ELN[t.m] || '')}`}${t.rec ? ' · <span class="tag b-predicted">creates or uses a record</span>' : ''}</div>
+        <p class="small">Step ${(sib.indexOf(n.id)) + 1} of ${sib.length} in ${doc ? `<button class="up-inline" data-go="${E(doc.id)}">${E(doc.id)} ${E(doc.l)}</button>` : `the end-to-end process <button class="up-inline" data-go="${E(n.p)}">${E(n.p)} ${E((U.N[n.p] || {}).l || '')}</button>`}${pid && doc ? ` · part of <button class="up-inline" data-go="${E(pid)}">${E(pid)}</button>` : ''}</p>
+        ${live && live.length ? `<div class="up-sec"><h4><span class="lv">●</span> Being worked on now</h4>${live.map(i => `<p class="small">${E(i.txt)}${i.at ? ' · ' + ago(i.at) + ' ago' : ''}</p>`).join('')}</div>` : ''}
+        <dl class="up-dl">${n.k === 'step' ? `<dt>Who does it</dt><dd>${E(t.lane || t.by || 'Not shown in the map')} <small>${t.lane ? '(Responsible – lane of the process map)' : t.by ? '(named for this decision – proposed)' : ''}</small></dd>
+        <dt>Accountable</dt><dd>${E((doc && doc.x && doc.x.tag && doc.x.tag.A) || 'Not documented')} <small>(document RACI${doc && doc.x && doc.x.tag && t.lane && doc.x.tag.A !== t.lane ? ' – responsibility changes from the step to the accountable role' : ''})</small></dd>` : '<dt>Detail</dt><dd>This is the process register\'s summary of the step. The full process map with every decision is visible to the departments that run it.</dd>'}
+        <dt>How it is done</dt><dd>${E(ELN[t.m] || '')}<small> – classified from the step wording; confirm in review</small></dd>
+        <dt>Comes after</dt><dd>${pv.map(([s2, l]) => `<button class="up-inline" data-go="${E(s2.id)}">${l ? '<b>' + E(l) + '</b> · ' : ''}${E(s2.l)}</button>`).join('<br>') || 'Starts the process'}</dd>
+        <dt>Goes next</dt><dd>${nx.map(([s2, l, bk]) => `<button class="up-inline" data-go="${E(s2.id)}">${l ? `<b style="color:${BKC[bk] || '#cfe0ff'}">${E(l)}</b> → ` : ''}${E(s2.l)}</button>`).join('<br>') || 'Process ends here'}</dd>
+        ${recs.length ? `<dt>Records</dt><dd>${recs.map(r => `<button class="up-inline" data-go="${E(r.id)}">${E(r.id)} ${E(r.l)}</button>`).join('<br>')}</dd>` : ''}
+        ${doc && doc.x && doc.x.tat ? `<dt>Time limits</dt><dd>${doc.x.tat} in ${E(doc.id)} – open the document panel for each one</dd>` : ''}</dl>`;
       return wirePanel();
     }
     P.innerHTML = head + '<p class="small mut">Loading…</p>'; P.classList.add('on');
@@ -691,7 +804,7 @@
         ${raciHTML(x.raci, x.raci_reg)}
         ${x.laws && x.laws.length ? `<div class="up-sec"><h4>Laws referred to</h4><p class="small">${x.laws.map(E).join(' · ')}</p></div>` : ''}
         ${gapsBlock(d.gaps)}${edgesBlock(id)}
-        <div class="row up-act"><button class="ubtn pri" data-x="steps">${U.steps[id] ? 'Hide steps' : 'Show its ' + (x.steps || 0) + ' steps in 3D'}</button><button class="ubtn" data-x="doc">Open document</button><button class="ubtn" data-x="req">Raise a change</button></div>
+        <div class="row up-act"><button class="ubtn pri" data-x="steps">${U.flowOpen.has(id) ? 'Hide its flow' : 'Show its flow (' + (x.steps || 0) + ' steps)'}</button><button class="ubtn" data-x="doc">Open document</button><button class="ubtn" data-x="req">Raise a change</button></div>
         <p class="small mut">Source: ${E(d.src)}</p>`;
       return wirePanel();
     }
@@ -760,7 +873,7 @@
       time: `<span><i class="lg c"></i>TAT documented and found in text</span><span><i class="lg n"></i>No TAT</span>`,
       gaps: `<span><i class="lg r"></i>High-priority gap</span><span><i class="lg a"></i>Gaps</span><span><i class="lg g"></i>No gap found</span>`,
       blockers: `<span>◆ decision gate</span><span><i class="lg r"></i>verified red</span><span class="lv">● decision or work in progress</span>` };
-    $('#unilg').innerHTML = `<b>${E((MODES.find(m => m[0] === U.mode) || [])[1] || '')}</b><small>${E((MODES.find(m => m[0] === U.mode) || [])[2] || '')}</small><div>${L[U.mode] || '<span>⬢ process</span><span>● document</span><span>◆ decision</span><span><i class="lg c"></i>bridge between departments</span><span class="lv">● being worked on</span>'}</div>`;
+    $('#unilg').innerHTML = `<b>${E((MODES.find(m => m[0] === U.mode) || [])[1] || '')}</b><small>${E((MODES.find(m => m[0] === U.mode) || [])[2] || '')}</small><div>${L[U.mode] || Object.entries(ELN).map(([k, v]) => `<span><i class="el el-${k}"></i>${E(v)}</span>`).join('') + '<span><i class="lg c"></i>hand-off to another process</span><span class="lv">● being worked on</span>'}</div>`;
   }
   function ticker() {
     const items = Object.entries(U.act || {}).flatMap(([d, is]) => is.map(i => [d, i])).sort((a, b) => new Date(b[1].at || 0) - new Date(a[1].at || 0));
