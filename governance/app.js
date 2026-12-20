@@ -351,8 +351,8 @@ function changeBox(d) {
 function vBooks() {
   const B = S.meta.books || {}, order = S.meta.book_order || Object.keys(B);
   $('#main').innerHTML = `<h1>Books</h1><p class="mut">The web books always show the current text, including today's answers. The PDF edition on Drive is rebuilt every day.</p>
-    ${order.filter(k => B[k]).map(k => { const b = B[k]; const n = b.parts.reduce((s, p) => s + p.docs.length, 0); return `<div class="card bookhead"><div style="flex:1"><a href="#books/${k}"><b style="font-size:17px">${E(b.title)}</b></a><div class="small mut">${E(b.edn)} · ${n} documents</div></div><a class="btn sm" href="#books/${k}">Read</a>${b.pdf ? `<a class="btn ghost sm" href="${E(b.pdf)}" target="_blank" rel="noopener">PDF edition</a>` : ''}</div>`; }).join('')}
-    ${S.meta.pack_pdf ? `<p class="small"><a href="${E(S.meta.pack_pdf)}" target="_blank" rel="noopener">Adoption pack (PDF)</a></p>` : ''}`;
+    ${order.filter(k => B[k]).map(k => { const b = B[k]; const n = b.parts.reduce((s, p) => s + p.docs.length, 0); return `<div class="card bookhead"><div style="flex:1"><a href="#books/${k}"><b style="font-size:17px">${E(b.title)}</b></a><div class="small mut">${E(b.edn)} · ${n} documents</div></div><a class="btn sm" href="#books/${k}">Read</a>${b.pdf && can('people') ? `<a class="btn ghost sm" href="${E(b.pdf)}" target="_blank" rel="noopener">PDF edition</a>` : ''}</div>`; }).join('')}
+    ${S.meta.pack_pdf && can('people') ? `<p class="small"><a href="${E(S.meta.pack_pdf)}" target="_blank" rel="noopener">Adoption pack (PDF)</a></p>` : ''}`;
 }
 async function vBook(k, part) {
   const b = (S.meta.books || {})[k]; if (!b) return vBooks();
