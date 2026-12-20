@@ -291,14 +291,33 @@ function review(qs) {
 async function ask() {
   const q = S.ask || ''; if (q.length < 3) { $('#ar').innerHTML = ''; return; }
   $('#ar').innerHTML = '<p class="small mut"><span class="spin"></span> Looking through the documents…</p>';
-  try { S.askR = await rpc('gq_ask', { p_k: S.k, p_q: q }); S.askQ = q; } catch (e) { $('#ar').innerHTML = `<p class="small bad">${E(e.message)}</p>`; return; }
+  try { S.askR = await rpc('gq_ask', { p_k: S.k, p_q: q }); S.askQ = q; S.askA = null; } catch (e) { $('#ar').innerHTML = `<p class="small bad">${E(e.message)}</p>`; return; }
   drawAsk();
+  if (!S.askR.length) return;
+  const box = $('#aa'); if (box) box.innerHTML = '<p class="small mut"><span class="spin"></span> Writing the answer from these policies…</p>';
+  try {
+    const r = await fetch(`${SUPA}/functions/v1/gq-ask`, { method: 'POST', headers: { apikey: PUB, 'Content-Type': 'application/json' }, body: JSON.stringify({ k: S.k, q }) });
+    const j = await r.json(); if (S.askQ !== q) return; S.askA = j.answer || { err: j.error || 'No answer could be written – use the sections below.' };
+  } catch (e) { S.askA = { err: 'No answer could be written just now – use the sections below.' }; }
+  drawAsk();
+}
+function drawAnswer() {
+  const a = S.askA; if (!a) return '<div id="aa"></div>';
+  if (a.err) return `<div id="aa"><p class="small mut">${E(a.err)}</p></div>`;
+  const cite = t => E(t).replace(/\[S(\d+)\]/g, (m, n) => { const r = (S.askR || [])[+n - 1]; return r ? `<a class="cite" href="${r.book ? bookLink(r) : `#documents/${E(r.doc)}/s${r.sec}`}" title="${E(r.doc + ' – ' + r.title)}">${E(r.doc)}</a>` : ''; });
+  return `<div id="aa" class="ans"><div class="ans-sum">${cite(a.summary || '')}</div>
+    ${a.answer ? `<h4>In detail</h4><div>${String(a.answer).split(/\n+/).map(p => `<p>${cite(p)}</p>`).join('')}</div>` : ''}
+    ${(a.steps || []).length ? `<h4>What to do</h4><ol>${a.steps.map(x => `<li>${cite(x)}</li>`).join('')}</ol>` : ''}
+    ${a.connections ? `<h4>How the policies connect</h4><p>${cite(a.connections)}</p>` : ''}
+    ${(a.refs || []).length ? `<h4>Read the full policy</h4><ul class="refs">${a.refs.map(r => `<li><a href="${r.book ? bookLink(r) : `#documents/${E(r.doc)}/s${r.sec}`}"><b>${E(r.doc)}</b> ${E(r.title)}</a> <span class="small mut">– section ${r.sec + 1} ${E(r.h || '')}${r.why ? ': ' + E(r.why) : ''}</span></li>`).join('')}</ul>` : ''}
+    ${(a.gaps || []).length ? `<div class="ans-gap"><b>For department heads – open points</b><ul>${a.gaps.map(g => `<li>${cite(g)}</li>`).join('')}</ul></div>` : ''}
+    <p class="small mut">Written from the policy text by the assistant – the linked sections are the final word.</p></div>`;
 }
 function drawAsk() {
   const R = S.askR || [], el = $('#ar'); if (!el) return;
   const hl = t => E(String(t).replace(/⟦p:([^|⟧]*)\|([^⟧]*)⟧/g, (m, n, d) => { n = n.replace(/<<|>>/g, ''); const v = fmt((S.meta.params || {})[n]?.fmt, (S.pv || {})[n]); return v || d.replace(/<<|>>/g, ''); }))
     .replace(/&lt;&lt;/g, '<mark>').replace(/&gt;&gt;/g, '</mark>');
-  el.innerHTML = R.length ? `<p class="small mut" style="margin:10px 0 4px">${R.length} place${R.length > 1 ? 's' : ''} in the documents that answer “${E(S.askQ)}” – best match first:</p>` + R.map((r, k) => `<a class="askr" href="${r.book ? bookLink(r) : `#documents/${E(r.doc)}/s${r.sec}`}">
+  el.innerHTML = R.length ? drawAnswer() + `<p class="small mut" style="margin:10px 0 4px">${R.length} place${R.length > 1 ? 's' : ''} in the documents that answer “${E(S.askQ)}” – best match first:</p>` + R.map((r, k) => `<a class="askr" href="${r.book ? bookLink(r) : `#documents/${E(r.doc)}/s${r.sec}`}">
       <div><span class="id">${E(r.doc)}</span> <b>${E(r.title)}</b>${k === 0 ? ' <span class="tag ok">best match</span>' : ''}</div>
       <div class="small mut">Section ${r.sec + 1} · ${E(r.h || '')}${r.book ? ' · opens in the web book' : ''}</div><div class="small">${hl(r.snip)}</div></a>`).join('')
     : `<p class="small mut" style="margin-top:8px">Nothing found in the documents you can see. Try other words (for example “pay” instead of “CTC”), or raise it in Requests – it may be a gap in the policies.</p>`;

@@ -154,3 +154,7 @@ body.c-open article.doc [data-a]{cursor:pointer}body.c-open article.doc [data-a]
 .askr:hover{border-color:var(--brand2);background:#f7f9ff}
 .askr mark{background:#fff1a8;padding:0 1px;border-radius:2px}
 h2.flash{background:#fff1a8;transition:background 1s}
+.ans{background:#f5f8ff;border:1px solid #d6e0f7;border-radius:12px;padding:12px 16px;margin:10px 0}
+.ans-sum{font-size:16px;font-weight:600;color:var(--ink)}.ans h4{margin:12px 0 4px;font-size:13px;color:var(--brand)}.ans p{margin:4px 0}
+.ans .cite{font-size:11px;background:#e3ebff;border-radius:5px;padding:0 5px;margin:0 2px;text-decoration:none;font-family:ui-monospace,Consolas,monospace}
+.ans .refs{padding-left:18px}.ans-gap{background:#fff4dc;border:1px solid #f0d58a;border-radius:9px;padding:8px 12px;margin-top:10px;font-size:13px}
