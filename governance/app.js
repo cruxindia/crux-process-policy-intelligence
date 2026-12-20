@@ -115,6 +115,8 @@ async function boot() {
   if (cached && cached.me) { apply(cached); fresh.then(b => { apply(b); route(true); }).catch(e => noLink(e.message)); }
   else { try { apply(await fresh); } catch (e) { return noLink(e.message); } }
   $('#who').textContent = S.me.name + (S.me.mgmt ? ' · Management' : scope().length ? ' · ' + scope().map(deptName).join(', ') : '');
+  if (!$('#signout')) $('#who').insertAdjacentHTML('afterend', ' <a href="#" id="signout" class="small" style="color:#cfd9ff;margin-left:6px" title="Forget this link on this browser – use on shared computers">Sign out</a>');
+  $('#signout').onclick = e => { e.preventDefault(); try { ['crux_k', 'crux_boot', 'crux_k_last'].forEach(x => localStorage.removeItem(x)); } catch (x) {} location.href = location.pathname; };
   if (!scope().length) return noAccess();
   const depts = myDepts().map(d => d[0]);
   S.dept = (depts.find(d => { const [a, n] = deptProgress(d); return a < n; }) || depts[0]);
@@ -683,6 +685,23 @@ function wireChg(r, id) {
   });
 }
 const docLinks = ids => (ids || []).map(id => `<a href="#documents/${E(id)}">${E(id)}</a>`).join(', ');
+/* Supporting documents on a request (private storage; downloads are short-lived links) */
+function filesCard(r) {
+  const F = r.files || [], kb = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+  return `<div class="card noprint" id="rfiles"><b>Supporting documents</b>${F.length ? F.map(f => `<div class="part"><span style="flex:1">📎 <a href="#" data-fget="${E(f.path)}">${E(f.name)}</a> <span class="small mut">${kb(f.size)} · ${E(f.by || '')} · ${when(f.at)}</span></span></div>`).join('') : '<p class="small mut">No files yet.</p>'}
+    ${['Done', 'Closed'].includes(r.status) ? '' : `<div class="row" style="margin-top:8px"><label class="btn ghost sm" style="cursor:pointer">+ Attach a file<input type="file" id="rfin" hidden accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.txt,image/*"></label><span class="small mut">PDF, Word, Excel, PowerPoint, image or CSV · up to 8 MB</span></div><div id="rfout"></div>`}</div>`;
+}
+function wireFiles(r) {
+  const box = $('#rfiles'); if (!box) return;
+  box.querySelectorAll('[data-fget]').forEach(a => a.onclick = async e => { e.preventDefault(); try { const j = await fn({ action: 'file_get', id: r.id, path: a.dataset.fget }); window.open(j.url, '_blank', 'noopener'); } catch (x) { toast(x.message, 5000); } });
+  const inp = $('#rfin'); if (!inp) return;
+  inp.onchange = async () => { const f = inp.files[0]; if (!f) return; if (f.size > 8 * 1048576) return toast('Files can be up to 8 MB – paste a Drive link instead', 6000);
+    $('#rfout').innerHTML = `<div class="res wait"><span class="spin"></span>Uploading ${E(f.name)}…</div>`;
+    try { const data = await new Promise((ok, no) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result).split(',')[1]); fr.onerror = no; fr.readAsDataURL(f); });
+      const type = f.type || ({ csv: 'text/csv', txt: 'text/plain', pdf: 'application/pdf' })[f.name.split('.').pop().toLowerCase()] || '';
+      const j = await fn({ action: 'file_put', id: r.id, name: f.name, type, data }); r.files = j.files; box.outerHTML = filesCard(r); wireFiles(r); toast('✓ File attached');
+    } catch (x) { $('#rfout').innerHTML = `<div class="res bad">${E(x.message)} Nothing else was lost.</div>`; } };
+}
 const REQ_PLAIN = s => ({ New: 'Submitted – waiting for management review', Analysing: 'Being reviewed', 'Ready to decide': 'Being reviewed', Building: 'Being drafted', 'Ready to apply': 'Draft ready for approval', Applying: 'Being applied', Done: 'Completed', Closed: 'Closed' }[s] || s);
 function vRequestHod(r) {
   const a = r.analysis || {};
@@ -691,9 +710,10 @@ function vRequestHod(r) {
     <div class="card"><div class="row"><b style="flex:1">Status</b><span class="tag ${['Done', 'Closed'].includes(r.status) ? 'ok' : 'warn'}">${E(REQ_PLAIN(r.status))}</span></div>
       ${r.error && /waiting for AI/i.test(r.error) ? '<p class="small mut">Saved – waiting in the processing queue. It continues automatically.</p>' : ''}
       ${a.summary ? `<h3>Management's analysis</h3><p>${E(a.summary)}</p>` : ''}${r.comment ? `<h3>Comment</h3><p>${E(r.comment)}</p>` : ''}</div>
-    <div class="card"><b>What you submitted</b><p style="white-space:pre-wrap">${E(r.details)}</p></div>
+    <div class="card"><b>What you submitted</b><p style="white-space:pre-wrap">${E(r.details)}</p></div>${filesCard(r)}
     ${['Done', 'Closed'].includes(r.status) ? '' : `<div class="card noprint"><b>Add information</b><p class="small mut">Add a detail, a correction or the answer to a question from management. It is added to the request with your name and the time.</p>
       <textarea id="rai" placeholder="Type the additional information"></textarea><div class="row" style="margin-top:8px"><span class="sp"></span><button class="btn" id="raib">Add to request</button></div></div>`}`;
+  wireFiles(r);
   const b = $('#raib'); if (b) b.onclick = async () => { const t = $('#rai').value.trim(); if (t.length < 3) return toast('Type the information first'); b.disabled = true;
     try { await rpc('gq_request_save', { p_k: S.k, p_data: { id: r.id, add_info: t } }); toast('Added to the request'); vRequest(r.id); } catch (e) { toast(e.message, 5000); b.disabled = false; } };
 }
@@ -755,7 +775,7 @@ async function vRequest(id) {
       ${(ap.errors || []).length && !ap.correction ? `<div class="res bad">Not done: ${E(ap.errors.join(' · '))}</div>` : ''}
       ${ap.correction ? `<div class="note"><b>Corrected ${E(ap.correction.at || '')}:</b> ${E(ap.correction.text)}${(ap.correction.docs || []).length ? ' ' + ap.correction.docs.map(d => `<a href="#documents/${E(d.id)}" class="ref rd" data-doc="${E(d.id)}">${E(d.id)}</a> v1.${d.v - 1}${d.note ? ' (' + E(d.note) + ')' : ''}`).join(', ') : ''}</div>` : ''}<p class="small mut">The web books show this now; the PDF and Word editions pick it up at the next daily update. Issue the circular and emails once approved.</p></div>`;
   }
-  $('#main').innerHTML = h;
+  $('#main').innerHTML = h; $('#main').insertAdjacentHTML('beforeend', filesCard(r)); wireFiles(r);
   const save = async () => { const selected = [...$('#main').querySelectorAll('[data-o]:checked')].map(x => x.dataset.o); const comment = ($('#rcm') || {}).value || ''; return rpc('gq_request_save', { p_k: S.k, p_data: { id, selected, comment } }); };
   $('#main').querySelectorAll('[data-o]').forEach(c => c.onchange = () => { c.closest('.oc').classList.toggle('sel', c.checked); save().catch(() => {}); });
   const cm = $('#rcm'); if (cm && !cm.disabled) cm.onblur = () => save().catch(() => {});
