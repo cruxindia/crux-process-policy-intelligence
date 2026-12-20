@@ -81,14 +81,14 @@
     for (const n of U.data.nodes) {
       if (n.k !== 'doc' || !n.ok) continue;
       const h = H[n.id];
-      if (h) { const w = h.ev.reduce((m, e) => rank[e.rag] > rank[m] ? e.rag : m, 'green'); out[n.id] = { rag: w, basis: 'actual', ev: h.ev }; }
+      if (h) { h.ev.sort((a, b) => (rank[b.rag] || 0) - (rank[a.rag] || 0)); const w = h.ev.reduce((m, e) => rank[e.rag] > rank[m] ? e.rag : m, 'green'); out[n.id] = { rag: w, basis: 'actual', ev: h.ev }; }
       else if (n.x && n.x.rr) out[n.id] = { rag: n.x.rr.toLowerCase(), basis: 'predicted', ev: [{ rag: n.x.rr.toLowerCase(), basis: 'predicted', why: 'Register estimate of document readiness (master register, not verified)' }] };
       else out[n.id] = { rag: 'grey', basis: 'awaiting', ev: [{ rag: 'grey', basis: 'awaiting', why: 'No verified information yet' }] };
     }
     // roll up: processes and departments take the worst ACTUAL of their visible documents; otherwise predicted counts
     const roll = (id, docs) => {
       const hs = docs.map(d => out[d]).filter(Boolean), act = hs.filter(h => h.basis === 'actual');
-      if (act.length) { const w = act.reduce((m, h) => rank[h.rag] > rank[m] ? h.rag : m, 'green'); out[id] = { rag: w, basis: 'actual', ev: act.flatMap(h => h.ev).slice(0, 8), n: act.length, of: hs.length }; }
+      if (act.length) { const w = act.reduce((m, h) => rank[h.rag] > rank[m] ? h.rag : m, 'green'); out[id] = { rag: w, basis: 'actual', ev: act.flatMap(h => h.ev).filter(e => e.basis === 'actual').sort((a, b) => (rank[b.rag] || 0) - (rank[a.rag] || 0)).slice(0, 8), n: act.length, of: hs.length }; }
       else if (hs.length) { const p = hs.filter(h => h.basis === 'predicted'); out[id] = { rag: 'grey', basis: 'awaiting', ev: [{ rag: 'grey', basis: 'awaiting', why: `No verified data for its ${hs.length} visible documents (${p.filter(h => h.rag === 'red').length} red, ${p.filter(h => h.rag === 'amber').length} amber by register estimate)` }], of: hs.length }; }
     };
     for (const n of U.data.nodes) if (n.k === 'process' && n.ok) roll(n.id, docsOfProcess(n.id));
