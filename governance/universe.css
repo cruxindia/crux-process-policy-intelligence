@@ -195,3 +195,5 @@ body.uni-on main{max-width:none;padding:0;margin:0}
 .el-automated{clip-path:polygon(25% 5%,75% 5%,100% 50%,75% 95%,25% 95%,0 50%);background:#00ffd5;border:0}
 .el-external{border-radius:50%;border-style:dashed;border-color:#8a96b0}
 .up-el{display:flex;align-items:center;gap:4px;flex-wrap:wrap;font-size:13px;margin:4px 0 8px}
+.uni-sr .ask-go{background:rgba(255,226,122,.08)}
+.uni-sr .ask-go span{color:#ffeaa8}

@@ -403,9 +403,10 @@
     const hits = U.data.nodes.filter(n => n.k !== 'company' && (String(n.l).toLowerCase().includes(q) || n.id.toLowerCase().includes(q) || (n.x && String(n.x.owner || '').toLowerCase().includes(q)))).slice(0, 14);
     const hid = Object.values(U.data.hidden || {}).reduce((a, b) => a + b, 0);
     box.innerHTML = hits.map(n => `<button data-id="${E(n.id)}" role="option"><i style="background:${col(n)}"></i><span><b>${E(n.id.startsWith('G:') ? 'Decision' : n.id.startsWith('D:') ? 'Department' : n.id)}</b> ${E(n.l)}<small>${E(kindName(n))}${n.d ? ' · ' + E(dName(n.d)) : ''}</small></span></button>`).join('')
-      + (hits.length ? '' : `<p class="mut">Nothing found in what you can see.${hid ? ' Documents of other departments are not searchable from your link.' : ''}</p>`);
+      + `<button class="ask-go" data-ask="1"><span>🔎 Ask the documents: “${E($('#unis').value.trim())}”<small>search inside the text of every document you can see</small></span></button>`;
     box.classList.add('on');
     box.querySelectorAll('[data-id]').forEach(b => b.onclick = () => { box.classList.remove('on'); $('#unis').value = ''; focus(b.dataset.id); });
+    const ag = box.querySelector('[data-ask]'); if (ag) ag.onclick = () => { S.ask = $('#unis').value.trim(); S.askR = null; location.hash = '#documents'; };
   }
   function filters() {
     const F = $('#uniF'), open = F.hidden; F.hidden = !open; $('#unifilt').setAttribute('aria-expanded', String(open)); if (!open) return;

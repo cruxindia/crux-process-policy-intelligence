@@ -78,7 +78,7 @@ function docHTML(d, compact) {
   const secs = (d.spec.sections || []).map((s, i) => { n++; return `<h2 data-s="${i}">${n}. ${E(s.h)}</h2>` + blocks(s.blocks, n, d.svg, i); }).join('');
   S.renderSelf = null;
   const conf = S.qs.filter(q => (q.docs || []).includes(d.id) && S.ans[q.id]).map(q => `<div><b>${E(deptName(q.dept))}:</b> ${E(answerText(q, S.ans[q.id]))} <span class="mut small">· ${E(S.ans[q.id].by || '')}, ${when(S.ans[q.id].at)}</span></div>`).join('');
-  return `<article class="doc">${compact ? '' : LETTERHEAD}<div class="ctl">CRUX_${E(d.id)} · Version 1.${d.v - 1}${d.v > 1 ? ` · updated ${when(d.u)} by ${E(d.by || '')}` : ''} · Owner: ${E(d.owner || m.owner || '')}</div><h1>${E(d.title)}</h1>
+  return `<article class="doc" id="doc-${E(d.id)}">${compact ? '' : LETTERHEAD}<div class="ctl">CRUX_${E(d.id)} · Version 1.${d.v - 1}${d.v > 1 ? ` · updated ${when(d.u)} by ${E(d.by || '')}` : ''} · Owner: ${E(d.owner || m.owner || '')}</div><h1>${E(d.title)}</h1>
     ${conf ? `<div class="conf"><b>What the departments confirmed</b>${conf}</div>` : ''}${secs}</article>`;
 }
 
@@ -164,12 +164,12 @@ function tabs() {
   $('#tabs').innerHTML = t.map(([k, l]) => `<a href="#${k}" class="${S.view === k ? 'on' : ''}"${S.view === k ? ' aria-current="page"' : ''}>${l}</a>`).join('') + `<a href="#mine" class="mine${S.view === 'mine' ? ' on' : ''}" id="minetab" title="My submissions">🗂 My submissions${S.jobsOpen ? ` <span class="badge">${S.jobsOpen}</span>` : ''}</a>`;
 }
 function route(keep) {
-  const h = location.hash.replace(/^#/, '') || 'universe', [v, a, b] = h.split('/');
+  const h = location.hash.replace(/^#/, '') || 'universe', [v, a, b, c] = h.split('/');
   if (v !== 'universe' && window.UNIVERSE) UNIVERSE.stop();
   if (S.noScope && v !== 'universe') { location.hash = '#universe'; return; }
   S.view = v; tabs(); if (window.COMMENTS) COMMENTS.detach(); if (!(v === 'review' && a) && !(v === 'sign' && a === 'print' && b)) document.body.classList.remove('wide');
   const y = keep ? scrollY : 0;
-  const views = { questions: vQuestions, documents: () => a ? vDoc(a) : vDocuments(), books: () => a ? vBook(a, b) : vBooks(), changes: vChanges, admin: vAdmin, requests: () => a ? vRequest(+a) : vRequests(), sign: () => vSign(a, b), training: vTraining, progress: vProgress, mine: vMine,
+  const views = { questions: vQuestions, documents: () => a ? Promise.resolve(vDoc(a)).then(() => b && jumpSec(b)) : vDocuments(), books: () => a ? Promise.resolve(vBook(a, b)).then(() => c && jumpDoc(c)) : vBooks(), changes: vChanges, admin: vAdmin, requests: () => a ? vRequest(+a) : vRequests(), sign: () => vSign(a, b), training: vTraining, progress: vProgress, mine: vMine,
     review: () => a ? ASSIST.vReviewDoc(a) : ASSIST.vReview(), laws: () => a ? ASSIST.vLaw(a) : ASSIST.vLaws(),
     universe: () => window.UNIVERSE ? UNIVERSE.view(a, b ? decodeURIComponent(b) : null) : vQuestions() };
   if ((v === 'admin' && !can('people')) || (v === 'progress' && !can('dashboard')) || (v === 'books' && !can('books'))) { location.hash = '#questions'; return; }
@@ -287,16 +287,52 @@ function review(qs) {
   $('#rev').querySelectorAll('[data-go]').forEach(b => b.onclick = () => { S.qi[S.dept] = +b.dataset.go; route(); });
 }
 
+/* ---------------- Ask a question (searches the text of every document the person can see) ---------------- */
+async function ask() {
+  const q = S.ask || ''; if (q.length < 3) { $('#ar').innerHTML = ''; return; }
+  $('#ar').innerHTML = '<p class="small mut"><span class="spin"></span> Looking through the documents…</p>';
+  try { S.askR = await rpc('gq_ask', { p_k: S.k, p_q: q }); S.askQ = q; } catch (e) { $('#ar').innerHTML = `<p class="small bad">${E(e.message)}</p>`; return; }
+  drawAsk();
+}
+function drawAsk() {
+  const R = S.askR || [], el = $('#ar'); if (!el) return;
+  const hl = t => E(String(t).replace(/⟦p:([^|⟧]*)\|([^⟧]*)⟧/g, (m, n, d) => { n = n.replace(/<<|>>/g, ''); const v = fmt((S.meta.params || {})[n]?.fmt, (S.pv || {})[n]); return v || d.replace(/<<|>>/g, ''); }))
+    .replace(/&lt;&lt;/g, '<mark>').replace(/&gt;&gt;/g, '</mark>');
+  el.innerHTML = R.length ? `<p class="small mut" style="margin:10px 0 4px">${R.length} place${R.length > 1 ? 's' : ''} in the documents that answer “${E(S.askQ)}” – best match first:</p>` + R.map((r, k) => `<a class="askr" href="${r.book ? bookLink(r) : `#documents/${E(r.doc)}/s${r.sec}`}">
+      <div><span class="id">${E(r.doc)}</span> <b>${E(r.title)}</b>${k === 0 ? ' <span class="tag ok">best match</span>' : ''}</div>
+      <div class="small mut">Section ${r.sec + 1} · ${E(r.h || '')}${r.book ? ' · opens in the web book' : ''}</div><div class="small">${hl(r.snip)}</div></a>`).join('')
+    : `<p class="small mut" style="margin-top:8px">Nothing found in the documents you can see. Try other words (for example “pay” instead of “CTC”), or raise it in Requests – it may be a gap in the policies.</p>`;
+}
+function bookLink(r) {
+  const B = (S.meta.books || {})[r.book]; if (!B) return '#books';
+  const pi = B.parts.findIndex(p => p.docs.includes(r.doc)); return `#books/${r.book}/${pi < 0 ? 0 : pi}/${r.doc}.s${r.sec}`;
+}
+function jumpDoc(c) {
+  const [doc, sec] = String(c).split('.s');
+  const tries = n => { const a = document.getElementById('doc-' + doc); const h = a && a.querySelector(`h2[data-s="${sec}"]`);
+    if (h || a) { (h || a).scrollIntoView({ behavior: 'smooth', block: 'start' }); if (h) { h.classList.add('flash'); setTimeout(() => h.classList.remove('flash'), 2600); } } else if (n) setTimeout(() => tries(n - 1), 400); };
+  tries(25);
+}
+function jumpSec(b) {
+  const k = String(b || '').replace(/^s/, ''); if (!/^\d+$/.test(k)) return;
+  const tries = (n) => { const h = document.querySelector(`h2[data-s="${k}"]`); if (h) { h.scrollIntoView({ behavior: 'smooth', block: 'start' }); h.classList.add('flash'); setTimeout(() => h.classList.remove('flash'), 2600); } else if (n) setTimeout(() => tries(n - 1), 300); };
+  tries(10);
+}
+
 /* ---------------- Documents ---------------- */
 function vDocuments() {
   const q = (S.dq || '').toLowerCase(), dep = S.dd || '';
   const L = S.docs.filter(d => (!dep || inDept(d, dep)) && (!q || (d.id + ' ' + d.t).toLowerCase().includes(q)));
   if (window.COMMENTS && !S.ccount) { S.ccount = 1; COMMENTS.counts().then(() => { if (S.view === 'documents' && !location.hash.split('/')[1]) vDocuments(); }); }
   $('#main').innerHTML = `<h1>Documents</h1><p class="mut">Every policy, procedure and form, always the current text. Highlighted values come from department answers.</p>
+    <div class="card ask noprint"><label for="aq"><b>Ask a question</b> <span class="small mut">– in your own words; the answer shows the exact section of every document that covers it</span></label>
+      <form id="af" class="row" style="margin-top:6px"><input id="aq" placeholder="e.g. Can I discuss my salary with colleagues?" value="${E(S.ask || '')}" style="flex:1;min-width:220px" autocomplete="off"><button class="btn" id="ab">Ask</button></form><div id="ar"></div></div>
     <div class="row noprint"><input id="dq" placeholder="Search by title or ID" value="${E(S.dq || '')}" style="flex:2;min-width:200px"><select id="dd" style="flex:1;min-width:160px"><option value="">All my departments</option>${myDepts().map(([k, l]) => `<option value="${k}"${k === dep ? ' selected' : ''}>${E(l)}</option>`).join('')}</select></div>
     <div class="card list" style="padding:6px 14px">${L.slice(0, 400).map(d => `<a class="it" href="#documents/${E(d.id)}"><span class="id">${E(d.id)}</span><span style="flex:1">${E(d.t)}</span>${d.c ? '<span class="tag live">changed live</span>' : ''}${d.v > 1 ? `<span class="tag">v1.${d.v - 1}</span>` : ''}${rvTag(d.id)}${window.COMMENTS ? COMMENTS.badge(d.id) : ''}</a>`).join('') || '<div class="empty">Nothing matches.</div>'}</div>`;
   const dq = $('#dq'); dq.oninput = () => { S.dq = dq.value; const p = dq.selectionStart; vDocuments(); const n = $('#dq'); n.focus(); n.setSelectionRange(p, p); };
   $('#dd').onchange = e => { S.dd = e.target.value; vDocuments(); };
+  $('#af').onsubmit = e => { e.preventDefault(); S.ask = $('#aq').value.trim(); ask(); };
+  if (S.ask && S.askR) drawAsk(); else if (S.ask) ask();
   if (!S.rv && window.ASSIST) ASSIST.reviewStatus().then(() => { if (S.view === 'documents' && !location.hash.split('/')[1]) vDocuments(); }).catch(() => {});
 }
 function rvTag(id) { if (!S.rv || !window.ASSIST) return ''; const st = ASSIST.rvState(id); return st === 'changes' ? '<span class="tag bad">changes requested</span>' : st.startsWith('approved') ? '<span class="tag ok">reviewed</span>' : ''; }
