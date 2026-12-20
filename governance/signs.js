@@ -16,8 +16,8 @@ function packStatus(p) {
 }
 const sgStore = { get(k, d) { try { return JSON.parse(localStorage.getItem('crux_sg_' + k)) ?? d; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem('crux_sg_' + k, JSON.stringify(v)); } catch (e) {} } };
 const signBase = () => location.origin + location.pathname.replace(/[^/]*$/, '') + 'sign/#t=';
-const canSign = () => S.me.admin || ['all', 'hr', 'admin'].includes(S.me.dept);
-const canPrint = () => canSign() || ['legal', 'ops', 'ba'].includes(S.me.dept);
+const canSign = () => can('sign');
+const canPrint = () => canSign() || ['legal', 'ops', 'ba'].some(d => scope().includes(d));
 const PACK_TPL = {
   onboard: { title: 'Welcome to Crux – joining documents', intro: 'Welcome to Crux. Please read your appointment letter and the company policies below, confirm each one, and sign at the end. It takes about 20 minutes and works on your phone. If anything is unclear, ask HR before you sign.',
     instr: ['I-HR-02', 'I-HR-03', 'I-HR-05'], docs: ['GOV-006', 'HR-005', 'HR-010', 'HR-011', 'IT-001', 'IT-003', 'HR-035', 'IT-019'] },

@@ -149,7 +149,7 @@ async function vReview() {
   $('#main').innerHTML = '<div class="loading">Loading…</div>';
   try { await reviewStatus(true); } catch (e) { $('#main').innerHTML = `<div class="card empty">${E(e.message)}</div>`; return; }
   const depts = (S.meta.depts || []).filter(([k]) => canDept(k));
-  if (!S.rdept || !canDept(S.rdept)) S.rdept = S.me.dept !== 'all' ? S.me.dept : (depts[0] || [])[0];
+  if (!S.rdept || !canDept(S.rdept)) S.rdept = (depts[0] || [])[0];
   const filt = S.rfilt || 'todo';
   const mine = S.docs.filter(d => d.d === S.rdept);
   const cnt = s => mine.filter(d => rvState(d.id) === s || (s === 'done' && ['approved', 'approved_comments'].includes(rvState(d.id)))).length;
@@ -259,13 +259,11 @@ async function vReviewDoc(id) {
       await rpc('gq_review_save', { p_k: S.k, p_doc: id, p_verdict: verdict, p_comments: comments, p_minutes: Math.round((Date.now() - S.rvT0) / 6000) / 10 });
       S.rv = null; await reviewStatus(true);
       if (verdict !== 'approved' && $('#rvapply').checked && canDept(d.dept)) {
-        $('#rvout').innerHTML = '<div class="res wait"><span class="spin"></span>Review saved. Drafting your changes into the document…</div>';
+        toast('✓ Review saved', 4000);
         const go = () => { location.hash = nextTodo ? '#review/' + nextTodo.id : '#review'; };
-        try {
-          const j = await fn({ action: 'change', doc: id, preview: true, request: comments.map(c => (c.s !== '' ? `In section ${+c.s + 1} (${d.spec.sections[c.s].h}): ` : '') + c.t).join('\n') });
-          if (j.none) { toast('Review saved. ' + j.summary, 6000); return go(); }
-          previewBox($('#rvout'), j, async () => { const k = await fn({ action: 'change_apply', plan: j.plan }); delete S.docCache[id]; S.dmap[id].v = k.v; S.dmap[id].c = true; toast('Applied – ' + k.summary, 5000); go(); }, go);
-        } catch (e) { toast('Review saved. The change could not be drafted: ' + e.message, 7000); go(); }
+        $('#rvout').innerHTML = `<div class="row" style="margin-bottom:8px"><span class="sp"></span><button class="btn ghost sm" id="rvnext">Next document →</button></div><div id="rvdraft"></div>`;
+        $('#rvnext').onclick = go;
+        changeDraft(id, comments.map(c => (c.s !== '' ? `In section ${+c.s + 1} (${d.spec.sections[c.s].h}): ` : '') + c.t).join('\n'), $('#rvdraft'), go, null);
         return;
       } else toast(verdict === 'approved' ? 'Approved' : 'Review saved');
       location.hash = nextTodo ? '#review/' + nextTodo.id : '#review';
