@@ -1,5 +1,5 @@
 // CRUX Policy – Ask a question: finds the sections (scoped by the person's link) and writes an answer grounded only in them.
-const URL_ = Deno.env.get("SUPABASE_URL")!, SRK = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, GK = Deno.env.get("GEMINI_API_KEY")!;
+const URL_ = Deno.env.get("SUPABASE_URL")!, SRK = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, KEYS = [Deno.env.get("GEMINI_API_KEY"), Deno.env.get("GEMINI_API_KEY_2")].filter(Boolean) as string[];
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const J = (o: unknown, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { ...CORS, "Content-Type": "application/json" } });
 const MODELS = ["gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-flash-latest"];
@@ -26,14 +26,21 @@ ${ctx.hod ? "- The person is a department head: in 'gaps', list (max 4) any open
 Return JSON: {"summary": "2-3 sentence direct answer", "answer": "detailed answer, 1-3 short paragraphs", "steps": ["what to do, in order"], "connections": "how the documents fit together, or empty", "refs": [{"s": "S1", "why": "what this source covers"}], "gaps": []}
 Sources:
 ${src}`;
-    let out: any = null, err = "";
-    for (const m of MODELS) {
-      let g: Response; try { g = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${GK}`, { method: "POST", signal: AbortSignal.timeout(30000), headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig: { temperature: 0.15, responseMimeType: "application/json", maxOutputTokens: 2500, thinkingConfig: { thinkingLevel: "low" } } }) }); } catch { err = "timeout"; continue; }
+    const call = async (m: string, key: string) => {
+      const g = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, { method: "POST", signal: AbortSignal.timeout(30000), headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+        body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig: { temperature: 0.15, responseMimeType: "application/json", maxOutputTokens: 2500, thinkingConfig: { thinkingLevel: "low" } } }) });
       const gj = await g.json().catch(() => ({}));
       const t = gj?.candidates?.[0]?.content?.parts?.map((p: any) => p.text || "").join("") || "";
-      try { out = JSON.parse(t); break; } catch { err += `${m}: ${gj?.error?.message || "no answer"}; `; }
-    }
+      try { return JSON.parse(t); } catch { throw new Error(`${m}: ${gj?.error?.message || "no answer"}`); }
+    };
+    // Two keys: start on one (picked at random to spread load); if it has not answered in 5 s or fails, the other key joins and the first answer wins.
+    const hedged = (m: string) => { const ks = [...KEYS].sort(() => Math.random() - 0.5); if (ks.length < 2) return call(m, ks[0]);
+      return new Promise<any>((ok, no) => { let fails = 0, second = false; const errs: string[] = [];
+        const go = (k: string) => call(m, k).then(ok, (e) => { errs.push(String(e.message)); if (++fails === 2) no(new Error(errs.join("; "))); else startB(); });
+        const startB = () => { if (!second) { second = true; go(ks[1]); } };
+        go(ks[0]); setTimeout(startB, 5000); }); };
+    let out: any = null, err = "";
+    for (const m of MODELS) { try { out = await hedged(m); break; } catch (e) { err += String((e as Error).message) + "; "; } }
     const results = res.map((x: any) => ({ doc: x.doc, title: x.title, sec: x.sec, h: x.h, snip: x.snip, book: x.book }));
     if (!out) return J({ results, answer: null, error: err });
     out.refs = (out.refs || []).map((f: any) => { const i = parseInt(String(f.s).replace(/\D/g, "")) - 1; return res[i] ? { ...results[i], why: f.why } : null; }).filter(Boolean);
