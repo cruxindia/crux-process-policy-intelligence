@@ -90,8 +90,88 @@ async function fetchClips(pairs) {
     catch (e) { /* offline – the text is always on screen */ }
   }
 }
-function chapterClips(c) { const p = []; for (const s of c.scenes) { p.push([s.say, 'nar']); if (s.art === 'chat') for (const [w, t] of (s.data.lines || [])) p.push([t, VOICE[w] ? w : 'ap']); } return p; }
-function stopVoice() { AU.want = ''; if (AU.el) { try { AU.el.pause(); } catch (e) {} } try { if (AU.syn) speechSynthesis.cancel(); } catch (e) {} AU.syn = false; }
+/* Everything the narrator can say in a scene, in the order it is said: the opening line, the content on screen, and what each click explains.
+   The recording pipeline (gem/training/tts.py spoken()) lists exactly these texts, so every one has a recorded clip. */
+const R_ = k => u(k);
+function sceneVox(sc) {
+  const d = sc.data || {}, L = [sc.say], add = (...t) => L.push(...t.filter(x => typeof x === 'string' && x));
+  switch (sc.art) {
+    case 'services': case 'values': case 'rights': (d.items || []).forEach(t => add(t[1], t[2])); break;
+    case 'myth': add(R_('myth_q'), d.myth, R_('myth'), d.fact); break;
+    case 'network': add(d.a && d.a[0], d.a && d.a[1], R_('one_standard'), d.b && d.b[0], d.b && d.b[1]); break;
+    case 'vision': add(R_('vision'), d.vision, R_('mission'), d.mission); break;
+    case 'pyramid': add(...(d.levels || []), R_('higher_wins')); break;
+    case 'golden': add(...(d.items || [])); break;
+    case 'org': (d.levels || []).forEach(l => add(l[0], l[1])); break;
+    case 'noself': add(R_('maker'), d.maker, R_('checker'), d.checker, R_('never_same')); break;
+    case 'doa': add(...(d.steps || []), d.note); break;
+    case 'flow': (d.steps || []).forEach(t => add(t[1])); break;
+    case 'order': add(...(d.steps || []), R_('perfect')); break;
+    case 'tat': add(d.a, d.b); break;
+    case 'kit': (d.items || []).forEach(t => add(t[1])); break;
+    case 'swipe': (d.cards || []).forEach(c => add(c[0], c[2])); add(R_('right'), R_('not_quite')); break;
+    case 'shield': add(R_('always'), ...(d.good || []), R_('never'), ...(d.bad || [])); break;
+    case 'breach': add(d.note); break;
+    case 'facts': (d.facts || []).forEach(f => add(f[0], f[1])); break;
+    case 'route': (d.cases || []).forEach(c => add(c[0])); (d.doors || []).forEach(o => add(o[0])); add(R_('know_where')); break;
+    case 'chat': add(d.tip); break;
+    case 'scenario': add(d.setup); (d.steps || []).forEach(st => { add(st.q); st.options.forEach(o => add(o[2])); }); add(R_('try_again')); break;
+    case 'spot': (d.lines || []).forEach(l => { if (l[1]) add(l[2]); }); break;
+  }
+  return L.filter(Boolean);
+}
+// what is said when a scene opens: the line on top, then the content that needs no click
+function sayFor(sc) {
+  const d = sc.data || {};
+  const M = { myth: [R_('myth_q'), d.myth], network: [d.a && d.a[0], d.a && d.a[1], R_('one_standard'), d.b && d.b[0], d.b && d.b[1]], vision: [R_('vision'), d.vision, R_('mission'), d.mission],
+    pyramid: [...(d.levels || []), R_('higher_wins')], golden: d.items || [], noself: [R_('maker'), d.maker, R_('checker'), d.checker, R_('never_same')], doa: [...(d.steps || []), d.note],
+    flow: (d.steps || []).map(t => t[1]), tat: [d.a, d.b], kit: (d.items || []).map(t => t[1]), shield: [R_('always'), ...(d.good || []), R_('never'), ...(d.bad || [])], breach: [d.note],
+    facts: (d.facts || []).flatMap(f => [f[0], f[1]]) };
+  return [sc.say, ...(M[sc.art] || [])].filter(x => typeof x === 'string' && x);
+}
+const quizVox = q => [q.q, ...q.options, q.why, R_('right'), R_('not_quite')];
+function chapterClips(c) {
+  const p = [];
+  for (const s of c.scenes) { for (const t of sceneVox(s)) p.push([t, 'nar']); if (s.art === 'chat') for (const [w, t] of (s.data.lines || [])) p.push([t, VOICE[w] ? w : 'ap']); }
+  for (const q of c.check || []) for (const t of quizVox(q)) p.push([t, 'nar']);
+  return p;
+}
+const NV = { q: [], token: 0, active: -1, done: [], log: null };
+const wait = ms => new Promise(r => setTimeout(r, ms));
+function stopVoice() { NV.token++; NV.q = []; AU.want = ''; if (AU.el) { try { AU.el.pause(); } catch (e) {} } try { if (AU.syn) speechSynthesis.cancel(); } catch (e) {} AU.syn = false; NV.done.splice(0).forEach(f => f()); }
+// narrate(lines): a click explains at once (stops what was being said); {queue: true} adds to what is already being said
+function narrate(lines, opt) {
+  opt = opt || {};
+  const items = (lines || []).map(x => Array.isArray(x) ? x : [x, opt.who || 'nar']).filter(x => x && typeof x[0] === 'string' && x[0]);
+  if (NV.log) for (const x of items) NV.log.push(x[0]);
+  if (!opt.queue) stopVoice();
+  if (!T.voice || !items.length) return Promise.resolve();
+  NV.q.push(...items); fetchClips(items);
+  const p = new Promise(r => NV.done.push(r));
+  if (NV.active !== NV.token) pump(NV.token);
+  return p;
+}
+async function pump(tok) {
+  NV.active = tok;
+  while (NV.q.length && tok === NV.token) { const [t, w] = NV.q.shift(); await sayOne(t, w, tok); }
+  if (tok === NV.token) { NV.active = -1; NV.done.splice(0).forEach(f => f()); }
+}
+const cleanSpeech = t => String(t).replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0F}\u{200D}▲▼►▶◀✔✘✓✗→←↑↓•·]/gu, ' ').replace(/\s+/g, ' ').trim();
+async function sayOne(text, who, tok) {
+  if (!T.voice) return;
+  const id = aid(text, who); AU.want = id;
+  if (!AU.cache.has(id) && !AU.miss.has(id)) await fetchClips([[text, who]]);
+  if (tok !== NV.token) return;
+  const url = AU.cache.get(id);
+  if (url) {
+    AU.el = AU.el || new Audio(); const el = AU.el;
+    await new Promise(res => { let done = false, tm = 0; const fin = () => { if (done) return; done = true; el.onended = el.onpause = el.onerror = null; clearTimeout(tm); res(); };
+      el.onended = fin; el.onpause = fin; el.onerror = fin; el.src = url; tm = setTimeout(fin, 45000); const pr = el.play(); if (pr) pr.catch(fin); });
+    return;
+  }
+  const v = naturalVoice(T.lang, who); if (!v) return;
+  await new Promise(res => { const tm = setTimeout(res, 30000); try { const ut = new SpeechSynthesisUtterance(cleanSpeech(text)); ut.voice = v; ut.lang = v.lang; ut.rate = 0.97; ut.onend = ut.onerror = () => { clearTimeout(tm); res(); }; AU.syn = true; speechSynthesis.speak(ut); } catch (e) { clearTimeout(tm); res(); } });
+}
 /* While a clip is still being recorded, only a genuinely natural voice on this device may read it (Edge "Natural", Apple "Enhanced/Premium");
    the old robotic system voices are never used – no voice is better than a robotic one. */
 const LOCALE = { en: 'en-IN', hi: 'hi-IN', mr: 'mr-IN', gu: 'gu-IN', bn: 'bn-IN', or: 'or-IN', as: 'as-IN', ta: 'ta-IN', te: 'te-IN', kn: 'kn-IN', ml: 'ml-IN', pa: 'pa-IN' };
@@ -104,14 +184,7 @@ function naturalVoice(lang, who) {
   } catch (e) { return null; }
 }
 try { if ('speechSynthesis' in window) { speechSynthesis.getVoices(); speechSynthesis.onvoiceschanged = () => speechSynthesis.getVoices(); } } catch (e) {}
-async function speak(text, who) {
-  stopVoice(); if (!T.voice || !text) return;
-  const id = aid(text, who); AU.want = id;
-  if (!AU.cache.has(id) && !AU.miss.has(id)) await fetchClips([[text, who]]);
-  const url = AU.cache.get(id); if (AU.want !== id) return;
-  if (!url) { const v = naturalVoice(T.lang, who); if (!v) return; try { const ut = new SpeechSynthesisUtterance(text); ut.voice = v; ut.lang = v.lang; ut.rate = 0.97; AU.syn = true; speechSynthesis.speak(ut); } catch (e) {} return; }
-  AU.el = AU.el || new Audio(); AU.el.src = url; AU.el.play().catch(() => {});
-}
+function speak(text, who) { return narrate([[text, who || 'nar']]); }
 
 /* ---------------- boot ---------------- */
 async function boot() {
@@ -256,12 +329,12 @@ function play(ci, si) {
     <div class="bar">${Array.from({ length: steps }, (_, i) => `<i class="${i < si ? 'd' : i === si ? 'o' : ''}"></i>`).join('')}</div>
     <div class="stage"><div class="say" id="say">${isQ ? E(u('quick_check')) : E(sc.say)}</div><div class="art" id="art"></div>
     <div class="nav"><button class="btn light" id="back"${si ? '' : ' disabled'}>←</button><span class="sp hint" id="hint"></span><button class="btn" id="next">${E(isQ ? u('check') : u('next'))}</button></div></div></div>`;
-  $('#home').onclick = home; $('#vc').onclick = () => { T.voice = !T.voice; store.set('voice', T.voice); $('#vc').textContent = T.voice ? '🔊' : '🔈'; if (T.voice && sc) { fetchClips(chapterClips(c)); speak(sc.say, 'nar'); } else stopVoice(); };
+  $('#home').onclick = home; $('#vc').onclick = () => { T.voice = !T.voice; store.set('voice', T.voice); $('#vc').textContent = T.voice ? '🔊' : '🔈'; if (T.voice && sc) { fetchClips(chapterClips(c)); narrate(sayFor(sc)); } else stopVoice(); };
   $('#back').onclick = () => play(ci, si - 1);
   const next = $('#next'); next.onclick = () => play(ci, si + 1);
   const ctx = { next, hint: t => $('#hint').textContent = t, gate: (t) => { next.disabled = true; $('#hint').textContent = t || ''; }, open: () => { next.disabled = false; $('#hint').textContent = ''; next.classList.add('pulse'); } };
   if (isQ) { stopVoice(); quiz(c.check[si - c.scenes.length], ctx); }
-  else { (ART[sc.art] || ART.none)($('#art'), sc.data || {}, ctx); speak(sc.say, 'nar'); }
+  else { narrate(sayFor(sc)); (ART[sc.art] || ART.none)($('#art'), sc.data || {}, ctx); }
   let x0 = null; const st = $('.stage');
   st.addEventListener('touchstart', e => { if (!e.target.closest('.swc,.pool,.doors,.quiz,.chat,.scn,.spot,canvas')) x0 = e.touches[0].clientX; }, { passive: true });
   st.addEventListener('touchend', e => { if (x0 === null) return; const dx = e.changedTouches[0].clientX - x0; x0 = null; if (dx < -70 && !next.disabled) next.click(); else if (dx > 70 && si) play(ci, si - 1); });
@@ -277,9 +350,9 @@ function quiz(q, ctx, cb) {
   ctx.gate(u('pick_answer')); ctx.next.textContent = u('next');
   const order = q.options.map((o, i) => i);
   $('#art').innerHTML = `<div class="quiz"><h2>${E(q.q)}</h2>${order.map(i => `<button class="o" data-i="${i}">${E(q.options[i])}</button>`).join('')}<div id="why"></div></div>`;
-  let first = true;
+  let first = true; narrate([q.q, ...q.options]);
   $('#art').querySelectorAll('.o').forEach(b => b.onclick = () => {
-    const ok = +b.dataset.i === q.a;
+    const ok = +b.dataset.i === q.a; if (first) narrate([ok ? u('right') : u('not_quite'), q.why]);
     if (first) { if (cb) cb(ok); else { T.total++; if (ok) T.score++; store.set('score', [T.score, T.total]); } first = false; }
     b.classList.add(ok ? 'ok' : 'bad'); if (!ok) { b.classList.add('shake'); } else { burst(18); }
     $('#art').querySelectorAll('.o').forEach(x => { if (+x.dataset.i === q.a) x.classList.add('ok'); x.disabled = true; });
@@ -314,7 +387,7 @@ const ART = {
   myth(el, d, x) {
     x.gate(u('tap_card'));
     el.innerHTML = `<button class="flip myth" id="m"><div class="in"><div class="f"><span class="stamp" style="color:#b26a00">${E(u('myth_q'))}</span><b>“${E(d.myth)}”</b><small>${E(u('tap_reveal'))}</small></div><div class="b"><span class="stamp">${E(u('myth'))}</span>${E(d.fact)}</div></div></button>`;
-    $('#m').onclick = () => { $('#m').classList.add('on'); x.open(); };
+    $('#m').onclick = () => { $('#m').classList.add('on'); x.open(); narrate([u('myth'), d.fact]); };
   },
   network(el, d) {
     el.innerHTML = `<div class="net"><div class="side"><span class="em">🏢</span><b>${E(d.a[0])}</b><p style="color:#5b6478;font-size:14px">${E(d.a[1])}</p></div>
@@ -331,7 +404,7 @@ const ART = {
   org(el, d, x) {
     x.hint(u('tap_level'));
     el.innerHTML = `<div class="org">${d.levels.map((l, i) => `${i ? `<i style="animation-delay:${i * .25}s"></i>` : ''}<button data-i="${i}" style="animation-delay:${i * .25}s;width:${58 + i * 7}%">${E(l[0])}<small>${E(l[1])}</small></button>`).join('')}</div>`;
-    el.querySelectorAll('button').forEach(b => b.onclick = () => { el.querySelectorAll('button').forEach(z => z.classList.toggle('on', z === b && !b.classList.contains('on'))); });
+    el.querySelectorAll('button').forEach(b => b.onclick = () => { el.querySelectorAll('button').forEach(z => z.classList.toggle('on', z === b && !b.classList.contains('on'))); if (b.classList.contains('on')) { const l = d.levels[+b.dataset.i]; narrate([l[0], l[1]]); } });
   },
   noself(el, d) {
     el.innerHTML = `<div><div class="ms"><div class="person"><span class="em">🧑‍💼</span>${E(u('maker'))}<br><small style="color:#5b6478">${E(d.maker)}</small></div><div class="doc">📄</div><div class="person"><span class="em">👩‍💼</span>${E(u('checker'))}<br><small style="color:#5b6478">${E(d.checker)}</small></div></div>
@@ -350,7 +423,7 @@ const ART = {
     const pool = d.steps.map((s, i) => i).sort(() => Math.random() - .5); let k = 0;
     el.innerHTML = `<div class="order"><div class="slots" id="sl"><span style="background:none;color:#9aa3b5">${E(u('order_here'))}</span></div><div class="pool">${pool.map(i => `<button data-i="${i}">${E(d.steps[i])}</button>`).join('')}</div></div>`;
     el.querySelectorAll('.pool button').forEach(b => b.onclick = () => {
-      if (+b.dataset.i === k) { if (!k) $('#sl').innerHTML = ''; $('#sl').insertAdjacentHTML('beforeend', `<span>${k + 1}. ${E(d.steps[k])}</span>`); b.remove(); k++; if (k === d.steps.length) { burst(24); x.open(); toast(u('perfect')); } }
+      if (+b.dataset.i === k) { if (!k) $('#sl').innerHTML = ''; $('#sl').insertAdjacentHTML('beforeend', `<span>${k + 1}. ${E(d.steps[k])}</span>`); b.remove(); narrate([d.steps[k]]); k++; if (k === d.steps.length) { burst(24); x.open(); toast(u('perfect')); narrate([u('perfect')], { queue: true }); } }
       else { b.classList.remove('shake'); void b.offsetWidth; b.classList.add('shake'); }
     });
   },
@@ -367,8 +440,9 @@ const ART = {
       if (i >= d.cards.length) { el.innerHTML = `<div class="sw"><div style="font-size:64px">🎉</div><h2>${E(u('n_right', { r: right, n: d.cards.length }))}</h2></div>`; burst(24); x.open(); return; }
       const c = d.cards[i];
       el.innerHTML = `<div class="sw"><div class="hint">${i + 1} / ${d.cards.length}</div><div class="swc" id="c">${E(c[0])}</div><div class="swb"><button class="no" id="n" title="${E(u('wrong_btn'))}">✗</button><button class="yes" id="y" title="${E(u('right_btn'))}">✓</button></div><div class="fb" id="fb"></div></div>`;
+      narrate([c[0]], { queue: i === 0 });
       const ans = ok => { const good = ok === c[1]; if (good) right++; $('#c').classList.add(ok ? 'r' : 'l'); $('#fb').className = 'fb ' + (good ? 'ok' : 'bad'); $('#fb').textContent = (good ? '✔ ' : '✘ ') + c[2];
-        el.querySelectorAll('.swb button').forEach(b => b.disabled = true); setTimeout(() => { i++; show(); }, 2600); };
+        el.querySelectorAll('.swb button').forEach(b => b.disabled = true); const me = i; Promise.all([narrate([good ? u('right') : u('not_quite'), c[2]]), wait(2600)]).then(() => { if (me === i && el.isConnected) { i++; show(); } }); };
       $('#n').onclick = () => ans(false); $('#y').onclick = () => ans(true);
       let x0 = null; const card = $('#c');
       card.addEventListener('pointerdown', e => { x0 = e.clientX; card.setPointerCapture(e.pointerId); card.style.transition = 'none'; });
@@ -396,13 +470,14 @@ const ART = {
   route(el, d, x) {
     x.gate(u('sort_all')); let i = 0;
     const show = () => {
-      if (i >= d.cases.length) { el.innerHTML = `<div class="route"><div style="font-size:64px">🚪✨</div><h2>${E(u('know_where'))}</h2><div class="doors">${d.doors.map(o => `<button class="ok" disabled>${E(o[0])}<small>${E(o[1])}</small></button>`).join('')}</div></div>`; burst(24); x.open(); return; }
+      if (i >= d.cases.length) { el.innerHTML = `<div class="route"><div style="font-size:64px">🚪✨</div><h2>${E(u('know_where'))}</h2><div class="doors">${d.doors.map(o => `<button class="ok" disabled>${E(o[0])}<small>${E(o[1])}</small></button>`).join('')}</div></div>`; burst(24); x.open(); narrate([u('know_where')], { queue: true }); return; }
       const c = d.cases[i];
+      narrate([c[0]], { queue: i === 0 });
       el.innerHTML = `<div class="route"><div class="hint">${i + 1} / ${d.cases.length}</div><div class="case">“${E(c[0])}”</div><div class="doors">${d.doors.map((o, j) => `<button data-j="${j}">${E(o[0])}<small>${E(o[1])}</small></button>`).join('')}</div></div>`;
       el.querySelectorAll('.doors button').forEach(b => b.onclick = () => {
         const ok = +b.dataset.j === c[1];
         b.classList.add(ok ? 'ok' : 'bad'); if (!ok) { b.classList.add('shake'); return; }
-        el.querySelectorAll('.doors button').forEach(z => z.disabled = true); setTimeout(() => { i++; show(); }, 1500);
+        el.querySelectorAll('.doors button').forEach(z => z.disabled = true); const me = i; Promise.all([narrate([d.doors[c[1]][0]]), wait(1500)]).then(() => { if (me === i && el.isConnected) { i++; show(); } });
       });
     };
     show();
@@ -415,7 +490,7 @@ const ART = {
       box.insertAdjacentHTML('beforeend', `<div class="bub ${w === me ? 'me' : 'them'}"><span class="av">${c[0]}</span><div><small>${E(c[1])}</small><p>${E(t)}</p></div></div>`);
       box.scrollTop = box.scrollHeight; speak(t, VOICE[w] ? w : 'ap'); i++;
       const b = $('#cn', el); b.textContent = u('chat_next');
-      if (i >= d.lines.length) { b.hidden = true; const tp = $('#tip', el); if (tp) tp.hidden = false; x.open(); }
+      if (i >= d.lines.length) { b.hidden = true; const tp = $('#tip', el); if (tp) tp.hidden = false; x.open(); if (d.tip) narrate([d.tip], { queue: true }); }
     };
     $('#cn', el).onclick = add;
   },
@@ -425,9 +500,11 @@ const ART = {
       const s = d.steps[k];
       el.innerHTML = `<div class="scn"><div class="setup"><span class="who">${d.who || '🙂'}</span><p>${E(d.setup)}</p></div>${d.steps.length > 1 ? `<div class="hint">${k + 1} / ${d.steps.length}</div>` : ''}
         <h2>${E(s.q)}</h2><div class="opts">${s.options.map((o, j) => `<button class="o" data-j="${j}">${E(o[0])}</button>`).join('')}</div><div id="sfb"></div></div>`;
+      narrate(k === 0 ? [d.setup, s.q] : [s.q], { queue: k === 0 });
       el.querySelectorAll('.o').forEach(b => b.onclick = () => {
         const o = s.options[+b.dataset.j];
-        if (!o[1]) { b.classList.add('bad', 'shake'); b.disabled = true; $('#sfb', el).innerHTML = `<div class="why bad">✘ ${E(o[2])} <b>${E(u('try_again'))}</b></div>`; return; }
+        if (!o[1]) { b.classList.add('bad', 'shake'); b.disabled = true; $('#sfb', el).innerHTML = `<div class="why bad">✘ ${E(o[2])} <b>${E(u('try_again'))}</b></div>`; narrate([o[2], u('try_again')]); return; }
+        narrate([o[2]]);
         b.classList.add('ok'); el.querySelectorAll('.o').forEach(z => z.disabled = true); burst(14);
         $('#sfb', el).innerHTML = `<div class="why">✔ ${E(o[2])}</div>${k + 1 < d.steps.length ? `<button class="btn light" id="sn" style="margin-top:8px">${E(u('next_sit'))}</button>` : ''}`;
         if (k + 1 < d.steps.length) $('#sn', el).onclick = () => { k++; step(); }; else x.open();
@@ -446,6 +523,7 @@ const ART = {
         if (l[1] && s) { b.classList.add('ok'); f++; } else if (l[1]) b.classList.add('miss'); else if (s) b.classList.add('bad');
         if (l[1] || s) b.insertAdjacentHTML('beforeend', `<small>${l[1] && !s ? E(u('spot_miss')) + ' – ' : !l[1] ? E(u('spot_wrong')) + ' – ' : ''}${E(l[2])}</small>`); });
       $('#spk', el).hidden = true; $('#spf', el).innerHTML = `<div class="why${f === m ? '' : ' bad'}">${E(u('spot_res', { f, m }))}</div>`; if (f === m) burst(20); x.open();
+      narrate(d.lines.filter(l => l[1]).map(l => l[2]));
     };
   },
 };
@@ -454,6 +532,7 @@ function flips(el, items, x, cls, hint) {
   el.innerHTML = `<span class="count" id="cnt">0/${items.length}</span><div class="grid ${cls}">${items.map((t, i) => `<button class="flip" data-i="${i}" style="animation:rise .5s ${i * .12}s ease both"><div class="in"><div class="f"><span class="em">${t[0]}</span><b>${E(t[1])}</b><small>${E(u('tap'))}</small></div><div class="b">${E(t[2])}</div></div></button>`).join('')}</div>`;
   el.querySelectorAll('.flip').forEach(b => b.onclick = () => {
     b.classList.toggle('on'); seen.add(+b.dataset.i); $('#cnt').textContent = `${seen.size}/${items.length}`; if (seen.size === items.length) x.open();
+    if (b.classList.contains('on')) { const t = items[+b.dataset.i]; narrate([t[1], t[2]]); } else stopVoice();
   });
 }
 function burst(n = 40) {
@@ -505,12 +584,15 @@ function undertake() {
     <ol class="pts">${S.points.map((p, i) => `<li><label><input type="checkbox" class="ack" data-i="${i}"><span>${E(p)}${enLine(i)}</span></label></li>`).join('')}</ol>
     <p class="cons">${E(S.consequence)}${T.lang === 'en' ? '' : `<small class="en">${E(EN.consequence)}</small>`}</p>
     <p class="decl">${E(S.declaration)}</p>
-    <p class="law">${E(S.law)}${T.lang === 'en' ? '' : ' ' + E(S.prevails)}</p>
+    <p class="law">${E(S.law)}${T.lang === 'en' ? '' : ' ' + E(S.prevails)}</p><button type="button" class="btn light" id="uread" title="Read aloud" aria-label="Read aloud">🔊</button>
     <label>${E(u('u_name'))}</label><input id="un" value="${E(X.pf.name || '')}" autocomplete="name">
     <label>${E(u('u_sign'))}</label><div class="sigbox"><canvas id="sig" width="600" height="180"></canvas><button type="button" class="btn light" id="sclr">${E(u('u_clear'))}</button></div>
     <div class="err" id="err"></div><button class="btn" id="usub" style="width:100%;margin-top:8px;--c:#2fbf71">✍ ${E(u('u_submit'))}</button>
     <p class="mut small">${X.U0.doc ? E(X.U0.doc) + ' · ' : ''}${E(u('u_version', { v: X.U0.version }))} · ${E(X.U0.date)} · ${E(u('based_on', { s: X.U0.sources }))}</p></div></div>`;
   const ent = $('#ent'); if (ent) ent.onchange = () => app().querySelector('.und').classList.toggle('showen', ent.checked);
+  narrate([S.title, S.intro]);
+  app().querySelectorAll('.ack').forEach(c => c.onchange = () => { if (c.checked) narrate([S.points[+c.dataset.i]]); });
+  $('#uread').onclick = () => narrate([S.consequence, S.declaration, S.law, T.lang === 'en' ? '' : S.prevails]);
   const cv = $('#sig'), g = cv.getContext('2d'); let strokes = 0, drawing = false, last = null;
   g.lineWidth = 2.6; g.lineCap = 'round'; g.strokeStyle = '#14213d';
   const pos = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height]; };
