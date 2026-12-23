@@ -559,7 +559,7 @@ async function vTraining() {
     <div class="grid2">${COURSES.map(c => `<div class="card"><div style="font-size:30px">${c.icon}</div><h2 style="margin:4px 0">${E(c.title)}</h2><p class="small mut">${E(c.who)}</p><p>${E(c.what)}</p>
       <div class="row"><a class="btn sm" href="training/?course=${c.id}&k=${encodeURIComponent(S.k)}" target="_blank" rel="noopener">Open course ↗</a>${hr ? `<button class="btn ghost sm" data-inv="${c.id}">Copy invite</button>` : ''}</div></div>`).join('')}</div>
     ${hr ? '<h2>Completions</h2><div class="card" id="trn"><span class="mut">Loading…</span></div>' : ''}
-    <p class="small mut">The field-executive undertaking is a draft (version 1.0, 23 Dec 2026): Legal &amp; Compliance should review the wording – especially the consequences and the “English text prevails” clause – before it is rolled out.</p>
+    <p class="small mut">The field-executive undertaking is a draft (version 1.0, 23 Dec 2026) and is in the Legal Consultant's review as <a href="#documents/FRM-021" class="ref">FRM-021 – Field Executive Undertaking</a> (Review › Legal &amp; Compliance – agreements, letters &amp; forms elsewhere). Please don't invite field staff to sign until it is approved.</p>
     <p class="small mut">The BA course reflects the decisions of 19 Dec 2026 (share on bank credit with GST removed; 60 days from invoice date; claim by the 5th, payment on the 15th; fixed amount through payroll) – ratification and Legal / CA review pending.</p>`;
   if (!hr) return;
   let t; try { t = await rpc('gq_training_admin', { p_k: S.k }); } catch (e) { const el = $('#trn'); if (el) el.innerHTML = `<span class="mut">${E(e.message)}</span>`; return; }
@@ -629,7 +629,7 @@ async function printUndertakingHR(id) {   // HR copy of a signed undertaking: wh
     <div class="box"><table><tr><td>Signed by</td><td><b>${E(u.name || '')}</b></td></tr><tr><td>Employee / BA ID</td><td>${E(u.emp_id || '')}</td></tr><tr><td>Works for</td><td>${E(u.employer || '')}</td></tr>
       <tr><td>Location</td><td>${E(u.branch || '')}</td></tr><tr><td>Signed on</td><td>${E(at)}</td></tr><tr><td>Language shown</td><td>${E(LNAME[u.lang] || u.lang || '')}</td></tr>
       <tr><td>Training result</td><td>${u.total ? E(u.score + ' / ' + u.total) : ''}${u.passed_at ? ' · passed ' + E(new Date(u.passed_at).toLocaleDateString('en-IN')) : ''}</td></tr>
-      <tr><td>Undertaking version</td><td>${E(u.version || '')}${en.date ? ' (' + E(en.date) + ')' : ''}</td></tr><tr><td>Reference</td><td>U-${E(String(u.id))} · ${E(String(u.hash || ''))}</td></tr>
+      <tr><td>Undertaking version</td><td>${en.doc ? E(en.doc) + ' · ' : ''}${E(u.version || '')}${en.date ? ' (' + E(en.date) + ')' : ''}</td></tr><tr><td>Reference</td><td>U-${E(String(u.id))} · ${E(String(u.hash || ''))}</td></tr>
       <tr><td>Recorded from</td><td>${E(u.ip || '')} · ${E(String(u.ua || '').slice(0, 120))}</td></tr></table></div>
     <button onclick="print()">Print</button></body></html>`);
   w.document.close(); setTimeout(() => { try { w.print(); } catch (e) {} }, 400);

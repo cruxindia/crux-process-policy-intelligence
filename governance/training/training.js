@@ -55,7 +55,7 @@ const UI_EN = /*UI*/{
 }/*UI*/;
 const u = (k, v) => { let s = (T.pack && T.pack.ui && T.pack.ui[k]) || UI_EN[k] || k; if (v) for (const [a, b] of Object.entries(v)) s = s.split('{' + a + '}').join(b); return s; };
 const fnv = s => { const b = new TextEncoder().encode(s); let h = 0x811c9dc5; for (const x of b) { h ^= x; h = Math.imul(h, 16777619) >>> 0; } return h.toString(16).padStart(8, '0') + b.length.toString(36); };
-const SKIP = new Set(['art', 'id', 'icon', 'color', 'src', 'sources', 'undertaking', 'cities', 'version', 'date', 'mail']);
+const SKIP = new Set(['art', 'id', 'icon', 'color', 'src', 'sources', 'undertaking', 'cities', 'version', 'date', 'mail', 'doc']);
 const tl = s => /[A-Za-z]{2}/.test(s) && !/^[a-z]{1,3}$/.test(s);
 function localize(o, k) {
   if (!T.pack || !T.pack.s) return o;
@@ -509,7 +509,7 @@ function undertake() {
     <label>${E(u('u_name'))}</label><input id="un" value="${E(X.pf.name || '')}" autocomplete="name">
     <label>${E(u('u_sign'))}</label><div class="sigbox"><canvas id="sig" width="600" height="180"></canvas><button type="button" class="btn light" id="sclr">${E(u('u_clear'))}</button></div>
     <div class="err" id="err"></div><button class="btn" id="usub" style="width:100%;margin-top:8px;--c:#2fbf71">✍ ${E(u('u_submit'))}</button>
-    <p class="mut small">${E(u('u_version', { v: X.U0.version }))} · ${E(X.U0.date)} · ${E(u('based_on', { s: X.U0.sources }))}</p></div></div>`;
+    <p class="mut small">${X.U0.doc ? E(X.U0.doc) + ' · ' : ''}${E(u('u_version', { v: X.U0.version }))} · ${E(X.U0.date)} · ${E(u('based_on', { s: X.U0.sources }))}</p></div></div>`;
   const ent = $('#ent'); if (ent) ent.onchange = () => app().querySelector('.und').classList.toggle('showen', ent.checked);
   const cv = $('#sig'), g = cv.getContext('2d'); let strokes = 0, drawing = false, last = null;
   g.lineWidth = 2.6; g.lineCap = 'round'; g.strokeStyle = '#14213d';
