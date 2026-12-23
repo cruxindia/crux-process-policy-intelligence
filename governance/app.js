@@ -565,7 +565,7 @@ async function vTraining() {
   let t; try { t = await rpc('gq_training_admin', { p_k: S.k }); } catch (e) { const el = $('#trn'); if (el) el.innerHTML = `<span class="mut">${E(e.message)}</span>`; return; }
   TRB.t = t; TRB.base = base; trBoard();
   $('#main').querySelectorAll('[data-inv]').forEach(b => b.onclick = async () => { const c = COURSES.find(x => x.id === b.dataset.inv);
-    try { await navigator.clipboard.writeText(`Please complete “${c.title}” (about ${c.id === 'field' ? 20 : 15} minutes, works on your phone, in English or your own language)${c.undertaking ? ' and sign the undertaking at the end' : ''}: ${base}?course=${c.id}\nTraining code: ${t.code}`); toast('Invite copied'); } catch (e) { toast('Copy is blocked here'); } });
+    try { await navigator.clipboard.writeText(`Please complete “${c.title}” (about ${c.id === 'field' ? 25 : 15} minutes, works on your phone, in English or your own language)${c.undertaking ? ' and sign the undertaking at the end' : ''}: ${base}?course=${c.id}\nTraining code: ${t.code}`); toast('Invite copied'); } catch (e) { toast('Copy is blocked here'); } });
 }
 const TRB = { t: null, f: { course: 'induction', status: '', branch: '', manager: '', client: '', q: '' } };
 function trStatus(p, c) { const r = p.runs && p.runs[c]; if (r && r.status === 'passed') return 'passed'; if (r) return 'progress'; return p.in_roster ? 'none' : 'none'; }
@@ -579,7 +579,7 @@ function trBoard() {
   const cnt = st => P.filter(p => trStatus(p, f.course) === st).length;
   const sel = (k, list, all) => `<select data-f="${k}" style="max-width:190px">${`<option value="">${all}</option>` + list.map(x => `<option${f[k] === x ? ' selected' : ''}>${E(x)}</option>`).join('')}</select>`;
   const course = COURSES.find(c => c.id === f.course);
-  const remind = p => `Hi ${p.name.split(' ')[0]}, please complete the Crux training “${course.title}” (about ${f.course === 'field' ? 20 : 15} minutes, on your phone, in your language): ${TRB.base}?course=${f.course}${p.lang && p.lang !== 'en' ? '&lang=' + p.lang : ''}\nTraining code: ${t.code}`;
+  const remind = p => `Hi ${p.name.split(' ')[0]}, please complete the Crux training “${course.title}” (about ${f.course === 'field' ? 25 : 15} minutes, on your phone, in your language): ${TRB.base}?course=${f.course}${p.lang && p.lang !== 'en' ? '&lang=' + p.lang : ''}\nTraining code: ${t.code}`;
   el.innerHTML = `<div class="row" style="flex-wrap:wrap;gap:8px"><select data-f="course" style="max-width:220px">${COURSES.map(c => `<option value="${c.id}"${f.course === c.id ? ' selected' : ''}>${CNAME[c.id] || c.id}</option>`).join('')}</select>
       <button class="btn ${f.status === 'passed' ? '' : 'ghost'} sm" data-st="passed">✓ Completed ${cnt('passed')}</button><button class="btn ${f.status === 'progress' ? '' : 'ghost'} sm" data-st="progress">◐ Started ${cnt('progress')}</button><button class="btn ${f.status === 'none' ? '' : 'ghost'} sm" data-st="none">○ Not started ${cnt('none')}</button></div>
     <div class="row" style="flex-wrap:wrap;gap:8px;margin-top:8px">${sel('branch', uniq('branch'), 'All locations')}${sel('manager', uniq('manager'), 'All managers')}${sel('client', uniq('clients'), 'All clients')}
