@@ -118,6 +118,7 @@ function sceneVox(sc) {
     case 'scenario': add(d.setup); (d.steps || []).forEach(st => { add(st.q); st.options.forEach(o => add(o[2])); }); add(R_('try_again')); break;
     case 'spot': (d.lines || []).forEach(l => { if (l[1]) add(l[2]); }); break;
   }
+  add(sc.teach);          // the trainer's note, said once the scene has been seen or done
   return L.filter(Boolean);
 }
 // what is said when a scene opens: the line on top, then the content that needs no click
@@ -327,14 +328,27 @@ function play(ci, si) {
   const isQ = si >= c.scenes.length, sc = isQ ? null : c.scenes[si];
   app().innerHTML = `<div class="player" style="--c:${c.color}"><div class="ph"><button id="home" title="${E(u('all_chapters'))}">✕</button><b>${c.icon} ${E(c.title)}</b><button id="vc" title="Narration">${T.voice ? '🔊' : '🔈'}</button></div>
     <div class="bar">${Array.from({ length: steps }, (_, i) => `<i class="${i < si ? 'd' : i === si ? 'o' : ''}"></i>`).join('')}</div>
-    <div class="stage"><div class="say" id="say">${isQ ? E(u('quick_check')) : E(sc.say)}</div><div class="art" id="art"></div>
+    <div class="stage"><div class="say" id="say">${isQ ? E(u('quick_check')) : E(sc.say)}</div><div class="art" id="art"></div><div class="teach" id="teach" hidden><i>💡</i><span></span></div>
     <div class="nav"><button class="btn light" id="back"${si ? '' : ' disabled'}>←</button><span class="sp hint" id="hint"></span><button class="btn" id="next">${E(isQ ? u('check') : u('next'))}</button></div></div></div>`;
   $('#home').onclick = home; $('#vc').onclick = () => { T.voice = !T.voice; store.set('voice', T.voice); $('#vc').textContent = T.voice ? '🔊' : '🔈'; if (T.voice && sc) { fetchClips(chapterClips(c)); narrate(sayFor(sc)); } else stopVoice(); };
   $('#back').onclick = () => play(ci, si - 1);
   const next = $('#next'); next.onclick = () => play(ci, si + 1);
   const ctx = { next, hint: t => $('#hint').textContent = t, gate: (t) => { next.disabled = true; $('#hint').textContent = t || ''; }, open: () => { next.disabled = false; $('#hint').textContent = ''; next.classList.add('pulse'); } };
   if (isQ) { stopVoice(); quiz(c.check[si - c.scenes.length], ctx); }
-  else { narrate(sayFor(sc)); (ART[sc.art] || ART.none)($('#art'), sc.data || {}, ctx); }
+  else {
+    narrate(sayFor(sc));
+    // the trainer's note: shown and said when the scene is done (at once for scenes with nothing to do), after whatever is still being said
+    const me = T.scene = (T.scene || 0) + 1; let taught = false;
+    const teach = () => {
+      if (taught || !sc.teach) return; taught = true;
+      const b = $('#teach'); if (b) { b.querySelector('span').textContent = sc.teach; b.hidden = false; }
+      const go = () => { if (T.scene !== me) return; if (NV.active === NV.token || NV.q.length) return setTimeout(go, 300); narrate([sc.teach], { queue: true }); };
+      setTimeout(go, 400);
+    };
+    const open0 = ctx.open; ctx.open = (...a) => { const r = open0(...a); teach(); return r; };
+    (ART[sc.art] || ART.none)($('#art'), sc.data || {}, ctx);
+    if (!next.disabled) teach();
+  }
   let x0 = null; const st = $('.stage');
   st.addEventListener('touchstart', e => { if (!e.target.closest('.swc,.pool,.doors,.quiz,.chat,.scn,.spot,canvas')) x0 = e.touches[0].clientX; }, { passive: true });
   st.addEventListener('touchend', e => { if (x0 === null) return; const dx = e.changedTouches[0].clientX - x0; x0 = null; if (dx < -70 && !next.disabled) next.click(); else if (dx > 70 && si) play(ci, si - 1); });
