@@ -152,17 +152,70 @@ async function poll() {
   } catch (e) {}
 }
 
-/* ---------------- navigation ---------------- */
-function tabs() {
-  if (S.noScope) { $('#tabs').innerHTML = `<a href="#universe" class="on" aria-current="page">🌐 Universe</a>`; return; }
-  const t = [['universe', '🌐 Universe'], ['questions', '① Questions'], ['review', '② Review'], ['requests', '③ Requests'], ['documents', 'Documents'], ['changes', 'Changes'], ['laws', 'Laws']];
-  if (can('books')) t.push(['books', 'Books']);
-  if (can('dashboard')) t.unshift(['progress', '📊 Progress']);
-  t.push(['training', '🎓 Training']);
-  if (typeof canPrint === 'function' && canPrint()) t.push(['sign', 'Sign & print']);
-  if (can('people')) t.push(['admin', 'People']);
-  $('#tabs').innerHTML = t.map(([k, l]) => `<a href="#${k}" class="${S.view === k ? 'on' : ''}"${S.view === k ? ' aria-current="page"' : ''}>${l}</a>`).join('') + `<a href="#mine" class="mine${S.view === 'mine' ? ' on' : ''}" id="minetab" title="My submissions">🗂 My submissions${S.jobsOpen ? ` <span class="badge">${S.jobsOpen}</span>` : ''}</a>`;
+/* ---------------- navigation: a hamburger menu that slides in from the left (23-Dec-2026) ---------------- */
+const NAV = [
+  ['Work', [['progress', '📊', 'Progress'], ['questions', '①', 'Questions'], ['review', '②', 'Review'], ['requests', '③', 'Requests']]],
+  ['Library', [['documents', '📄', 'Documents'], ['changes', '✎', 'Changes'], ['laws', '⚖', 'Laws'], ['books', '📚', 'Books'], ['training', '🎓', 'Training'], ['sign', '✍', 'Sign & print']]],
+  ['Explore', [['universe', '🌐', 'Process Universe']]],
+  ['You', [['mine', '🗂', 'My submissions'], ['admin', '👥', 'People']]]
+];
+function navAllowed(k) {
+  if (S.noScope) return k === 'universe';
+  if (k === 'progress') return can('dashboard');
+  if (k === 'books') return can('books');
+  if (k === 'admin') return can('people');
+  if (k === 'sign') return typeof canPrint === 'function' && canPrint();
+  return true;
 }
+function navLabel(k) { for (const [, items] of NAV) for (const [key, , l] of items) if (key === k) return l; return ''; }
+function mineInner(n) { return `<i aria-hidden="true">🗂</i><span>My submissions</span>${n ? ` <span class="badge">${n}</span>` : ''}`; }
+function tabs() {
+  const cur = S.view || 'universe', jobs = S.jobsOpen || 0;
+  const groups = NAV.map(([g, items]) => { const its = items.filter(([k]) => navAllowed(k)); if (!its.length) return '';
+    return `<div class="dr-grp"><div class="dr-gt">${g}</div>${its.map(([k, ic, l]) => `<a href="#${k}" class="${cur === k ? 'on' : ''}"${cur === k ? ' aria-current="page"' : ''}${k === 'mine' ? ' id="minetab"' : ''}>${k === 'mine' ? mineInner(jobs) : `<i aria-hidden="true">${ic}</i><span>${l}</span>`}</a>`).join('')}</div>`; }).join('');
+  const who = S.me ? E(S.me.name) + (S.me.mgmt ? ' · Management' : scope().length ? ' · ' + E(scope().map(deptName).join(', ')) : '') : '';
+  $('#tabs').innerHTML = `<div class="dr-head"><span class="logochip"><img src="logo.png" alt=""></span><b>CRUX Policy</b><button class="dr-x" id="menux" type="button" aria-label="Close the menu">✕</button></div>${groups}<div class="dr-foot">${who}<button class="dr-out" id="drout" type="button">Sign out</button></div>`;
+  const pt = $('#pagetitle'); if (pt) pt.textContent = navLabel(cur);
+  const mb = $('#menubadge'); if (mb) { mb.hidden = !jobs; mb.textContent = jobs || ''; }
+  $('#menux').onclick = () => menu(false);
+  $('#drout').onclick = () => { const so = $('#signout'); if (so) so.click(); };
+  $('#tabs').querySelectorAll('a').forEach(a => a.addEventListener('click', () => menu(false)));
+}
+function menu(open) {
+  const d = $('#tabs'), b = $('#menubtn'); if (!d || !b) return;
+  if (open === undefined) open = !document.body.classList.contains('menu-open');
+  document.body.classList.toggle('menu-open', open); b.setAttribute('aria-expanded', String(open)); b.setAttribute('aria-label', open ? 'Close the menu' : 'Open the menu');
+  if (open) { const a = d.querySelector('a.on') || d.querySelector('a'); setTimeout(() => a && a.focus(), 60); } else if (d.contains(document.activeElement)) b.focus();
+}
+(function wireMenu() {
+  const b = $('#menubtn'); if (!b) return;
+  b.onclick = () => menu();
+  const sc = $('#scrim'); if (sc) sc.onclick = () => menu(false);
+  document.addEventListener('keydown', e => {
+    if (!document.body.classList.contains('menu-open')) return;
+    if (e.key === 'Escape') { e.preventDefault(); menu(false); return; }
+    if (e.key === 'Tab') { const f = [...$('#tabs').querySelectorAll('a,button')]; if (!f.length) return; const i = f.indexOf(document.activeElement);
+      if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); } else if (!e.shiftKey && i === f.length - 1) { e.preventDefault(); f[0].focus(); } }
+  });
+})();
+/* tell people when a newer version of the app is live, so an open tab never keeps showing old screens */
+(function versionWatch() {
+  const list = urls => urls.filter(u => /\?v=/.test(u)).sort().join('|');
+  const LOADED = list([...document.querySelectorAll('script[src],link[rel="stylesheet"][href]')].map(x => x.getAttribute('src') || x.getAttribute('href')));
+  let shown = false;
+  async function check() {
+    if (shown || document.hidden || !LOADED) return;
+    try { const r = await fetch('index.html?cb=' + Date.now(), { cache: 'no-store' }); if (!r.ok) return; const t = await r.text();
+      const now = list([...t.matchAll(/(?:src|href)="([^"]+\?v=[^"]+)"/g)].map(m => m[1])); if (now && now !== LOADED) show(); } catch (e) { /* offline – try later */ }
+  }
+  function show() {
+    shown = true; const d = document.createElement('div'); d.className = 'newver'; d.setAttribute('role', 'status');
+    d.innerHTML = '<span>A newer version of CRUX Policy is ready.</span><button class="btn" type="button">Reload now</button><button class="btn ghost" type="button">Later</button>';
+    document.body.appendChild(d); const [r, l] = d.querySelectorAll('button'); r.onclick = () => location.reload(); l.onclick = () => d.remove();
+  }
+  setTimeout(check, 45000); setInterval(check, 5 * 60 * 1000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+})();
 function route(keep) {
   const h = location.hash.replace(/^#/, '') || 'universe', [v, a, b, c] = h.split('/');
   if (v !== 'universe' && window.UNIVERSE) UNIVERSE.stop();
@@ -934,7 +987,7 @@ async function jobsWatch(now) {
     const prev = S.jobsPrev || {};
     for (const j of L) if (prev[j.id] && prev[j.id] !== 'done' && j.status === 'done') toast(`✓ Completed: ${JOB_K[j.kind] || j.kind} (${jobRef(j)})`, 6000);
     S.jobsPrev = Object.fromEntries(L.map(j => [j.id, j.status])); S.jobs = L;
-    if (S.jobsOpen !== open) { S.jobsOpen = open; const t = $('#minetab'); if (t) t.innerHTML = '🗂 My submissions' + (open ? ` <span class="badge">${open}</span>` : ''); }
+    if (S.jobsOpen !== open) { S.jobsOpen = open; const t = $('#minetab'); if (t) t.innerHTML = mineInner(open); const mb = $('#menubadge'); if (mb) { mb.hidden = !open; mb.textContent = open || ''; } }
     if (S.view === 'mine') vMine(true);
     if (open || now) S.jobsT = setTimeout(jobsWatch, open ? 20000 : 60000);   // checks the queue only while something is pending – never calls the AI
   } catch (e) { S.jobsT = setTimeout(jobsWatch, 60000); }

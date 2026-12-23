@@ -267,6 +267,7 @@
         <div class="uni-btns">
           <button class="ubtn" id="unifilt" aria-expanded="false" title="Filters">⚲ Filters<span id="unifn"></span></button>
           <button class="ubtn" id="univ" title="Switch between the readable map and the 3D web">◎ 3D web</button>
+          <button class="ubtn" id="unidrag" aria-pressed="true" title="What dragging does in the 3D web">✥ Drag moves</button>
           <button class="ubtn" id="uni2d" title="Flat 2D web (top view)">2D</button>
           <button class="ubtn" id="unilist" title="Text list of the whole web – for screen readers and small screens">☰ List</button>
           <button class="ubtn" id="unireset" title="Back to the whole company">⟲ Reset</button>
@@ -283,7 +284,7 @@
       <div class="uni-tl" id="unitl" hidden></div>
       <div class="uni-tip" id="unitip" hidden></div>
       <div class="uni-listv" id="unilv" hidden></div>
-      <div class="uni-hint" id="unihint">Drag to turn · scroll or pinch to zoom · tap a node to open it · double-tap to expand</div>
+      <div class="uni-hint" id="unihint">Drag to move · Ctrl + drag (or right-drag) to turn · scroll or pinch to zoom · tap a node to open it</div>
     </section>`;
     try { await load(); } catch (e) { $('#unisub').textContent = e.message; return; }
     if (mode && MODES.some(m => m[0] === mode)) U.mode = mode;
@@ -304,7 +305,7 @@
     const map = U.view2 === 'map', m = $('#unimap'); if (!m) return;
     m.hidden = !map; const c = $('#unic'); if (c) c.style.visibility = map || U.list ? 'hidden' : 'visible';
     for (const sel of ['#unimini', '#unihint', '#unilg']) { const x = $(sel); if (x) x.style.display = map ? 'none' : ''; }
-    const b2 = $('#uni2d'); if (b2) b2.hidden = map;
+    const b2 = $('#uni2d'); if (b2) b2.hidden = map; const bd = $('#unidrag'); if (bd) bd.hidden = map;
     const b = $('#univ'); if (b) { b.textContent = map ? '◎ 3D web' : '▦ Readable map'; b.title = map ? 'Show the 3D web' : 'Back to the readable map'; }
     document.body.classList.toggle('uni-map-on', map);
     if (map && U.map) U.map.render(); else if (!map && U.raf === 0 && U.data) U.raf = requestAnimationFrame(frame);
@@ -344,13 +345,15 @@
       const r = c.getBoundingClientRect();
       if (!st.down) { U.mouse = { x: e.clientX - r.left, y: e.clientY - r.top }; const h = hit(U.mouse.x, U.mouse.y); if (h !== U.hover) { U.hover = h; tip(h, U.mouse); } return; }
       const p = st.pts.get(e.pointerId); if (p) { p.x = e.clientX; p.y = e.clientY; }
-      if (st.pts.size === 2) { const [a, b] = [...st.pts.values()], d = Math.hypot(a.x - b.x, a.y - b.y); if (st.pinch) zoom(st.pinch / d); st.pinch = d; st.moved += 5; return; }
+      if (st.pts.size === 2) { const [a, b] = [...st.pts.values()], d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+        if (st.pinch) zoom(st.pinch / d); if (st.mid) pan(mx - st.mid.x, my - st.mid.y); st.pinch = d; st.mid = { x: mx, y: my }; st.moved += 5; return; }
       const dx = e.clientX - st.x, dy = e.clientY - st.y; st.x = e.clientX; st.y = e.clientY; st.moved += Math.abs(dx) + Math.abs(dy);
-      if (st.btn === 2 || e.shiftKey) pan(dx, dy); else { if (!U.flat) { U.cam.yaw += dx * 0.006; U.cam.pitch = Math.max(-1.45, Math.min(0.25, U.cam.pitch - dy * 0.005)); } else pan(dx, dy); }
+      const turn = U.flat ? false : U.dragMode === 'rotate' ? !(st.btn === 2 || e.shiftKey) : (st.btn === 2 || e.ctrlKey || e.altKey || e.metaKey);
+      if (turn) { U.cam.yaw += dx * 0.006; U.cam.pitch = Math.max(-1.45, Math.min(0.25, U.cam.pitch - dy * 0.005)); } else pan(dx, dy);
       U.cam.goal = null;
     });
     const up = e => {
-      st.pts.delete(e.pointerId); if (st.pts.size) return; st.down = false;
+      st.pts.delete(e.pointerId); if (st.pts.size < 2) { st.pinch = 0; st.mid = null; } if (st.pts.size) return; st.down = false;
       if (st.moved < 8) {
         const r = c.getBoundingClientRect(), h = hit(e.clientX - r.left, e.clientY - r.top), now = Date.now();
         if (h && now - st.lastTap < 350 && st.lastId === h) { toggle(h); } else if (h) { select(h); } else { const eh = hitEdge(e.clientX - r.left, e.clientY - r.top); if (eh) bundle(eh); }
@@ -364,12 +367,19 @@
     c.tabIndex = 0;
     c.addEventListener('keydown', e => {
       const k = e.key; let used = true;
-      if (k === 'ArrowLeft') U.cam.yaw -= 0.12; else if (k === 'ArrowRight') U.cam.yaw += 0.12; else if (k === 'ArrowUp') U.cam.pitch = Math.max(-1.45, U.cam.pitch - 0.08); else if (k === 'ArrowDown') U.cam.pitch = Math.min(0.25, U.cam.pitch + 0.08);
+      const mv = U.dragMode !== 'rotate' && !e.ctrlKey;
+      if (mv && /^Arrow/.test(k)) pan(k === 'ArrowLeft' ? 40 : k === 'ArrowRight' ? -40 : 0, k === 'ArrowUp' ? 40 : k === 'ArrowDown' ? -40 : 0);
+      else if (k === 'ArrowLeft') U.cam.yaw -= 0.12; else if (k === 'ArrowRight') U.cam.yaw += 0.12; else if (k === 'ArrowUp') U.cam.pitch = Math.max(-1.45, U.cam.pitch - 0.08); else if (k === 'ArrowDown') U.cam.pitch = Math.min(0.25, U.cam.pitch + 0.08);
       else if (k === '+' || k === '=') zoom(0.85); else if (k === '-') zoom(1.18); else if (k === 'Enter' && U.sel) toggle(U.sel); else if (k === 'Escape') back(); else if (k === 'Home') home(); else if (k === 'Tab' && !e.shiftKey && U.sel) { used = false; } else used = false;
       if (used) { e.preventDefault(); U.auto = false; }
     });
     $('#unis').oninput = search; $('#unis').onkeydown = e => { if (e.key === 'Enter') { const f = $('#unisr [data-id]'); if (f) f.click(); } if (e.key === 'Escape') { $('#unis').value = ''; search(); } };
     $('#unireset').onclick = () => home();
+    try { U.dragMode = localStorage.getItem('crux_uni_drag') || 'move'; } catch (x) { U.dragMode = 'move'; }
+    const dm = $('#unidrag'), setDrag = m => { U.dragMode = m; if (dm) { dm.setAttribute('aria-pressed', String(m === 'move')); dm.textContent = m === 'move' ? '✥ Drag moves' : '⟳ Drag turns'; }
+      const h = $('#unihint'); if (h) h.textContent = m === 'move' ? 'Drag to move · Ctrl + drag (or right-drag) to turn · scroll or pinch to zoom · tap a node to open it' : 'Drag to turn · Shift + drag (or right-drag) to move · scroll or pinch to zoom · tap a node to open it';
+      try { localStorage.setItem('crux_uni_drag', m); } catch (x) { /* private mode */ } };
+    setDrag(U.dragMode); if (dm) dm.onclick = () => setDrag(U.dragMode === 'move' ? 'rotate' : 'move');
     $('#unifs').onclick = () => { const el = $('#uni'); if (document.fullscreenElement) document.exitFullscreen(); else if (el.requestFullscreen) el.requestFullscreen().catch(() => el.classList.toggle('max')); else el.classList.toggle('max'); };
     $('#uni2d').onclick = () => { U.flat = !U.flat; $('#uni2d').classList.toggle('on', U.flat); U.cam.goal = U.flat ? { pitch: -1.5699, dist: U.cam.dist } : { pitch: -0.42 }; U.auto = false; };
     $('#unilist').onclick = () => toggleList();
@@ -742,7 +752,7 @@
     P.querySelectorAll('[data-go]').forEach(b => b.onclick = e => { e.preventDefault(); const id = b.dataset.go; if (U.N[id] || stepById(id)) focus(id); });
     P.querySelectorAll('[data-gap]').forEach(b => b.onclick = e => { e.preventDefault(); U.gapOpen = b.dataset.gap; U.gf = { pri: '', cls: '', st: '' }; U.sel = null; setMode('gaps'); gapList(); });
     P.querySelectorAll('[data-edge]').forEach(b => b.onclick = e => { e.preventDefault(); edgePanel(b.dataset.edge); });
-    P.querySelectorAll('[data-x]').forEach(b => b.onclick = () => { const a = b.dataset.x; if (a === 'expand') toggle(U.sel); if (a === 'steps') showSteps(U.sel); if (a === 'close') { U.sel = null; overview(); crumbs(); if (U.map && U.view2 === 'map') U.map.render(); } if (a === 'doc') location.hash = '#documents/' + U.sel; if (a === 'req') raise(U.sel); });
+    P.querySelectorAll('[data-x]').forEach(b => b.onclick = () => { const a = b.dataset.x; if (a === 'expand') toggle(U.sel); if (a === 'steps') showSteps(U.sel); if (a === 'close') { U.sel = null; overview(); crumbs(); if (U.map && U.view2 === 'map') U.map.render(); } if (a === 'doc') location.hash = '#documents/' + U.sel; if (a === 'req') raise(U.sel); if (a === 'map') { U.view2 = 'map'; try { localStorage.setItem('crux_uni_view', 'map'); } catch (x) { /* private mode */ } applyView(); } });
     const cl = P.querySelector('.up-close'); if (cl) cl.onclick = () => { U.sel = null; P.classList.remove('on'); overview(); crumbs(); if (window.innerWidth < 700) P.classList.remove('on'); if (U.map && U.view2 === 'map') U.map.render(); };
     if (U.view2 === 'map' && window.innerWidth < 700 && U.sel) {   // on phones the map is the main view: details start folded, tap the title to open
       if (U.peekSel !== U.sel) { P.classList.add('peek'); U.peekSel = U.sel; }
@@ -752,7 +762,7 @@
   async function panel() {
     const id = U.sel, n = U.N[id] || stepById(id), P = $('#unip'); if (!n) return overview(); P.classList.remove('peek');
     if (U.mode === 'gaps' && n.k !== 'step') { /* gap context first */ }
-    const head = `<button class="up-close" aria-label="Close">×</button><div class="up-h"><small>${E(kindName(n).toUpperCase())}${n.d ? ' · ' + E(dName(n.d).toUpperCase()) : ''}</small><h3>${n.k === 'doc' || n.k === 'process' ? `<span class="id">${E(n.id)}</span> ` : ''}${E(n.l)}</h3></div>`;
+    const head = `<button class="up-close" aria-label="Close">×</button><div class="up-h"><small>${E(kindName(n).toUpperCase())}${n.d ? ' · ' + E(dName(n.d).toUpperCase()) : ''}</small><h3>${n.k === 'doc' || n.k === 'process' ? `<span class="id">${E(n.id)}</span> ` : ''}${E(n.l)}</h3></div>${U.map && U.view2 !== 'map' ? '<button class="ubtn pri up-map" data-x="map">▦ Show as a diagram</button>' : ''}`;
     if (n.k === 'company') return overview();
     if (n.k === 'dept') {
       const k = n.id.slice(2), ps = (U.kids[id] || []).filter(x => U.N[x].k === 'process'), cl = (U.kids[id] || []).filter(x => U.N[x].k === 'cluster');
