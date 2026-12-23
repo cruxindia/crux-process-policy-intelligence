@@ -3,7 +3,7 @@
 'use strict';
 const PAGED = 'https://cdn.jsdelivr.net/npm/pagedjs@0.4.3/dist/paged.polyfill.min.js';
 const SG = { instr: null, draft: null };
-const TRAIN = { '': 'No training needed', induction: 'One Crux – the induction', ba: 'Business Associates – from invoice to payout' };
+const TRAIN = { '': 'No training needed', induction: 'One Crux – the induction', ba: 'Business Associates – from invoice to payout', field: 'Field executives – every visit, done right' };
 // pack status tracker (document approval status lives on the document itself – Review tab)
 function packStatus(p) {
   if (p.superseded_by) return ['Superseded by ' + p.superseded_by, 'bad'];
