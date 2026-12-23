@@ -144,7 +144,8 @@ async function vLaw(id) {
 /* ---------------- Review Assist ---------------- */
 const VERD = { approved: ['ok', 'Approved'], approved_comments: ['ok', 'Approved with comments'], changes: ['bad', 'Changes requested'] };
 async function reviewStatus(force) { if (!S.rv || force) S.rv = await rpc('gq_review_status', { p_k: S.k }); return S.rv; }
-function rvState(id) { const r = (S.rv || {})[id], d = S.dmap[id]; if (!r) return 'todo'; if (d && r.v < d.v && r.verdict !== 'changes') return 'todo'; return r.verdict; }
+function rvState(id) { const r = (S.rv || {})[id], d = S.dmap[id]; if (!r) return 'todo'; if (d && r.v < d.v && r.verdict !== 'changes') return 'recheck'; return r.verdict; }   // recheck = approved earlier, changed since (e.g. by an answer)
+const isTodo = id => ['todo', 'recheck'].includes(rvState(id));
 async function vReview() {
   $('#main').innerHTML = '<div class="loading">Loading…</div>';
   try { await reviewStatus(true); } catch (e) { $('#main').innerHTML = `<div class="card empty">${E(e.message)}</div>`; return; }
@@ -154,18 +155,18 @@ async function vReview() {
   const filt = S.rfilt || 'todo';
   const mine = queueOf(S.rdept);
   const cnt = s => mine.filter(d => rvState(d.id) === s || (s === 'done' && ['approved', 'approved_comments'].includes(rvState(d.id)))).length;
-  const todo = mine.filter(d => rvState(d.id) === 'todo'), done = cnt('done');
-  const L = mine.filter(d => filt === 'all' || (filt === 'done' ? ['approved', 'approved_comments'].includes(rvState(d.id)) : rvState(d.id) === filt));
+  const todo = mine.filter(d => isTodo(d.id)), done = cnt('done'), nre = cnt('recheck');
+  const L = mine.filter(d => filt === 'all' || (filt === 'done' ? ['approved', 'approved_comments'].includes(rvState(d.id)) : filt === 'todo' ? isTodo(d.id) : rvState(d.id) === filt));
   const briefMin = todo.length * 3, fullMin = todo.reduce((a, d) => a + (d.rm || 4), 0);
   $('#main').innerHTML = `<h1>Review</h1><p class="mut">Each document opens as a one-minute brief with its flowchart, RACI, linked documents and laws beside it. Read the full text only where you need to, then approve or send comments. Click any reference to open it on the right.</p>
     <div class="chips">${depts.map(([k, l]) => { const m = queueOf(k), dn = m.filter(d => ['approved', 'approved_comments'].includes(rvState(d.id))).length;
       return `<button class="chip${k === S.rdept ? ' on' : ''}${dn === m.length && m.length ? ' done' : ''}" data-d="${k}"><b>${E(l)}</b><span class="n">${dn}/${m.length}</span></button>`; }).join('')}</div>
     <div class="card"><div class="row"><b style="flex:1">${E(qName(S.rdept))}: ${done} of ${mine.length} reviewed</b>${todo.length ? `<button class="btn" id="rvgo">${done ? 'Continue' : 'Start'} reviewing ▶</button>` : '<span class="tag ok">All reviewed</span>'}</div>
       <div class="bar"><i style="width:${mine.length ? 100 * done / mine.length : 0}%"></i></div>
-      <div class="small mut">${todo.length} to go · about ${briefMin} minutes using the briefs (${fullMin} minutes if every document were read in full) · ${cnt('changes')} sent back with changes</div></div>
-    <div class="row noprint">${[['todo', 'To review'], ['changes', 'Changes requested'], ['done', 'Approved'], ['all', 'All']].map(([k, l]) => `<button class="chip${k === filt ? ' on' : ''}" data-f="${k}">${l}</button>`).join('')}</div>
+      <div class="small mut">${todo.length} to go${nre ? ` (${nre} changed since approval – quick re-check)` : ''} · about ${briefMin} minutes using the briefs (${fullMin} minutes if every document were read in full) · ${cnt('changes')} sent back with changes</div></div>
+    <div class="row noprint">${[['todo', 'To review'], ...(nre ? [['recheck', `Changed since approval (${nre})`]] : []), ['changes', 'Changes requested'], ['done', 'Approved'], ['all', 'All']].map(([k, l]) => `<button class="chip${k === filt ? ' on' : ''}" data-f="${k}">${l}</button>`).join('')}</div>
     <div class="card list" style="padding:6px 14px">${L.map(d => { const st = rvState(d.id), r = (S.rv || {})[d.id], v = VERD[st];
-      return `<a class="it" href="#review/${E(d.id)}"><span class="id">${E(d.id)}</span><span style="flex:1">${E(d.t)}<br><span class="small mut">${d.rm || '–'} min full read${r ? ` · last: ${E(r.by)} ${when(r.at)}` : ''}</span></span>${v ? `<span class="tag ${v[0]}">${v[1]}</span>` : '<span class="tag">To review</span>'}</a>`; }).join('') || '<div class="empty">Nothing here.</div>'}</div>`;
+      return `<a class="it" href="#review/${E(d.id)}"><span class="id">${E(d.id)}</span><span style="flex:1">${E(d.t)}<br><span class="small mut">${d.rm || '–'} min full read${r ? ` · last: ${E(r.by)} ${when(r.at)}` : ''}</span></span>${v ? `<span class="tag ${v[0]}">${v[1]}</span>` : st === 'recheck' ? '<span class="tag warn" title="Approved earlier; the document has changed since">Changed – re-check</span>' : '<span class="tag">To review</span>'}</a>`; }).join('') || '<div class="empty">Nothing here.</div>'}</div>`;
   $('#main').querySelectorAll('[data-d]').forEach(b => b.onclick = () => { S.rdept = b.dataset.d; vReview(); });
   $('#main').querySelectorAll('[data-f]').forEach(b => b.onclick = () => { S.rfilt = b.dataset.f; vReview(); });
   const g = $('#rvgo'); if (g) g.onclick = () => location.hash = '#review/' + todo[0].id;
@@ -183,7 +184,7 @@ async function vReviewDoc(id) {
   const sm = d.summary || {}, refs = d.refs || { laws: [], xref: [] };
   const qk = canDept(d.dept) ? d.dept : 'x:' + ((d.xdepts || []).find(canDept) || d.dept);
   const queue = queueOf(qk), qi = queue.findIndex(x => x.id === id);
-  const nextTodo = queue.slice(qi + 1).concat(queue.slice(0, qi)).find(x => rvState(x.id) === 'todo');
+  const nextTodo = queue.slice(qi + 1).concat(queue.slice(0, qi)).find(x => isTodo(x.id));
   const st = rvState(id), last = (d.reviews || [])[0];
   const secName = i => (i != null && d.spec.sections[i]) ? `§${i + 1}` : '';
   const jump = i => i != null && d.spec.sections[i] ? ` <a class="jump" data-j="${i}" title="${E(d.spec.sections[i].h)}">${secName(i)}</a>` : '';
@@ -196,7 +197,8 @@ async function vReviewDoc(id) {
     <div class="rv">
       <div class="rv-l">
         <div class="card rvhead"><div class="ctl small mut">CRUX_${E(d.id)} · Version 1.${d.v - 1} · Owner: ${E(d.owner || '')} · ${sm.read_min || '–'} min to read in full</div><h1>${E(d.title)}</h1>${window.COMMENTS ? '<div class="noprint" style="float:right;margin-top:-34px">' + COMMENTS.button() + '</div>' : ''}
-          ${VERD[st] ? `<span class="tag ${VERD[st][0]}">${VERD[st][1]}${last ? ' – ' + E(last.by) + ', ' + when(last.at) : ''}</span>` : '<span class="tag">Not reviewed yet</span>'}</div>
+          ${VERD[st] ? `<span class="tag ${VERD[st][0]}">${VERD[st][1]}${last ? ' – ' + E(last.by) + ', ' + when(last.at) : ''}</span>` : st === 'recheck' && last ? `<span class="tag warn">Approved v1.${last.v - 1} by ${E(last.by)}, ${when(last.at)} – changed since</span>` : '<span class="tag">Not reviewed yet</span>'}
+          ${st === 'recheck' && last ? `<div class="res wait" style="margin-top:8px"><b>What changed since it was approved:</b><ul class="small" style="margin:4px 0 0">${(d.history || []).filter(h => h.v > last.v).map(h => `<li>v1.${h.v - 1} · ${when(h.at)} · ${E(h.by || '')}: ${E(h.reason || '')}</li>`).join('')}</ul><span class="small mut">Check these changes, then approve again or ask for changes.</span></div>` : ''}</div>
         <div class="card brief"><div class="row"><b style="flex:1">Brief</b><span class="tag" title="How this brief was made">${E(sm.source || 'document text')}</span></div>
           <p class="gist">${linkRefs(E(sm.gist || ''), id)}</p>
           ${(sm.key_points || []).length ? `<h3>Key rules</h3><ul>${sm.key_points.map(k => `<li>${linkRefs(E(k.t), id)}${jump(k.s)}</li>`).join('')}</ul>` : ''}

@@ -99,7 +99,10 @@
     }
     for (const j of L.jobs || []) if (/fail|error/i.test(j.status)) put(j.ref, 'red', 'actual', 'Automated change failed');
     for (const [d, n] of Object.entries(L.comments || {})) put(d, 'amber', 'actual', n + ' open line comment(s) waiting');
-    for (const v of L.reviews || []) put(v.doc, v.verdict === 'approved' && v.dv >= v.cur ? 'green' : 'amber', 'actual', v.verdict === 'approved' ? (v.dv >= v.cur ? 'Reviewed and approved by the department' : 'Approved on v' + v.dv + ' but changed since (now v' + v.cur + ') – needs re-review') : 'Review asked for changes');
+    // only the latest review of each document counts; "approved with comments" is an approval
+    const lastRv = {}; for (const v of L.reviews || []) if (!lastRv[v.doc] || new Date(v.at) > new Date(lastRv[v.doc].at)) lastRv[v.doc] = v;
+    for (const v of Object.values(lastRv)) { const ok = v.verdict === 'approved' || v.verdict === 'approved_comments';
+      put(v.doc, ok && v.dv >= v.cur ? 'green' : 'amber', 'actual', ok ? (v.dv >= v.cur ? (v.verdict === 'approved' ? 'Reviewed and approved by the department' : 'Reviewed and approved with comments by the department') : 'Approved on v1.' + (v.dv - 1) + ' but changed since (now v1.' + (v.cur - 1) + ') – needs re-check') : 'Review asked for changes'); }
     for (const p of L.projects || []) if (p.doc) put(p.doc, 'amber', 'actual', 'Draft project to close a gap: ' + (p.title || ''));
     const out = {};
     for (const n of U.data.nodes) {
@@ -257,11 +260,13 @@
     const main = $('#main');
     main.innerHTML = `<section class="uni" id="uni" aria-label="Process Universe">
       <canvas id="unic" role="img" aria-label="Interactive 3D web of Crux departments, processes and documents. Use the List button for a text version."></canvas>
+      <div class="uni-map" id="unimap" tabindex="-1" hidden aria-live="polite"></div>
       <div class="uni-top">
         <div class="uni-title"><b>PROCESS UNIVERSE</b><span id="unisub">Loading the company…</span></div>
         <div class="uni-search"><input id="unis" type="search" placeholder="Search departments, processes, documents, decisions…" aria-label="Search the process web" autocomplete="off"><div id="unisr" class="uni-sr" role="listbox"></div></div>
         <div class="uni-btns">
           <button class="ubtn" id="unifilt" aria-expanded="false" title="Filters">⚲ Filters<span id="unifn"></span></button>
+          <button class="ubtn" id="univ" title="Switch between the readable map and the 3D web">◎ 3D web</button>
           <button class="ubtn" id="uni2d" title="Flat 2D web (top view)">2D</button>
           <button class="ubtn" id="unilist" title="Text list of the whole web – for screen readers and small screens">☰ List</button>
           <button class="ubtn" id="unireset" title="Back to the whole company">⟲ Reset</button>
@@ -284,14 +289,26 @@
     if (mode && MODES.some(m => m[0] === mode)) U.mode = mode;
     const c = $('#unic'); const ok = !!(c.getContext && c.getContext('2d'));
     U.cv = c; U.ctx = ok ? c.getContext('2d') : null;
+    U.map = window.UNIMAP ? window.UNIMAP({ U, $, E, focus, home, setMode, loadFlow, deptOf, docsOfProcess, DCOL, GAPCLS, ago, select }) : null;
+    try { U.view2 = U.map ? (localStorage.getItem('crux_uni_view') || 'map') : '3d'; } catch (e) { U.view2 = U.map ? 'map' : '3d'; }
     wire(); modes(); legend(); ticker();
     relayout();
     if (id && U.N[id]) focus(id, true); else if (U.sel && U.N[U.sel]) { panel(); crumbs(); } else home(true);
-    if (!ok) toggleList(true);
-    sub();
+    if (!ok && U.view2 !== 'map') toggleList(true);
+    applyView(); sub();
     U.raf = requestAnimationFrame(frame);
     U.liveT = setInterval(refreshLive, 20000);
     if (!localStorage.getItem('crux_uni_hint')) { setTimeout(() => { const h = $('#unihint'); if (h) h.classList.add('gone'); try { localStorage.setItem('crux_uni_hint', '1'); } catch (e) {} }, 9000); } else $('#unihint').classList.add('gone');
+  }
+  function applyView() {   // readable map (default) or the 3D web
+    const map = U.view2 === 'map', m = $('#unimap'); if (!m) return;
+    m.hidden = !map; const c = $('#unic'); if (c) c.style.visibility = map || U.list ? 'hidden' : 'visible';
+    for (const sel of ['#unimini', '#unihint', '#unilg']) { const x = $(sel); if (x) x.style.display = map ? 'none' : ''; }
+    const b2 = $('#uni2d'); if (b2) b2.hidden = map;
+    const b = $('#univ'); if (b) { b.textContent = map ? '◎ 3D web' : '▦ Readable map'; b.title = map ? 'Show the 3D web' : 'Back to the readable map'; }
+    document.body.classList.toggle('uni-map-on', map);
+    if (map && U.map) U.map.render(); else if (!map && U.raf === 0 && U.data) U.raf = requestAnimationFrame(frame);
+    if (U.sel) panel(); else overview();
   }
   function stop() { cancelAnimationFrame(U.raf); U.raf = 0; clearInterval(U.liveT); document.body.classList.remove('uni-on'); if (U.ro) { U.ro.disconnect(); U.ro = null; } }
   function sub() {
@@ -300,7 +317,8 @@
     $('#unisub').innerHTML = `${d.depts.length} departments · 43 processes · ${nd} documents${hid ? ` (+${hid} summary only)` : ''} · <span class="lv">● ${live} being worked on now</span>`;
   }
   function modes() {
-    $('#unim').innerHTML = MODES.map(([k, l, t]) => `<button class="umode${U.mode === k ? ' on' : ''}" data-m="${k}" title="${E(t)}" aria-pressed="${U.mode === k}">${E(l)}</button>`).join('');
+    const me = (U.data && U.data.me) || {}, hod = me.mgmt || me.owner || (me.scope || []).length > 0;
+    $('#unim').innerHTML = MODES.filter(m => hod || m[0] !== 'gaps').map(([k, l, t]) => `<button class="umode${U.mode === k ? ' on' : ''}" data-m="${k}" title="${E(t)}" aria-pressed="${U.mode === k}">${E(l)}</button>`).join('');
     $('#unim').querySelectorAll('[data-m]').forEach(b => b.onclick = () => setMode(b.dataset.m));
   }
   function setMode(m) {
@@ -312,6 +330,7 @@
     if (m === 'time') timeline(); else { $('#unitl').hidden = true; liveIndex(); ticker(); }
     relayout(); if (U.sel) panel(); else if (m !== 'gaps') overview();
     history.replaceState(null, '', '#universe/' + m + (U.sel ? '/' + encodeURIComponent(U.sel) : ''));
+    if (U.map && U.view2 === 'map') U.map.render();
   }
   function deptOf(id) { const n = U.N[id]; return n ? (n.d || (n.k === 'dept' ? n.id.slice(2) : null)) : null; }
 
@@ -354,6 +373,7 @@
     $('#unifs').onclick = () => { const el = $('#uni'); if (document.fullscreenElement) document.exitFullscreen(); else if (el.requestFullscreen) el.requestFullscreen().catch(() => el.classList.toggle('max')); else el.classList.toggle('max'); };
     $('#uni2d').onclick = () => { U.flat = !U.flat; $('#uni2d').classList.toggle('on', U.flat); U.cam.goal = U.flat ? { pitch: -1.5699, dist: U.cam.dist } : { pitch: -0.42 }; U.auto = false; };
     $('#unilist').onclick = () => toggleList();
+    $('#univ').onclick = () => { U.view2 = U.view2 === 'map' ? '3d' : 'map'; try { localStorage.setItem('crux_uni_view', U.view2); } catch (e) {} applyView(); };
     $('#unifilt').onclick = () => filters();
     $('#unimini').onclick = e => { const r = e.target.getBoundingClientRect(), x = (e.clientX - r.left - 75) / 75 * 900, z = (e.clientY - r.top - 75) / 75 * 900; let best = null, bd = 1e9; for (const d of U.data.depts) { const n = U.N['D:' + d.key], q = Math.hypot(n.tx - x, n.tz - z); if (q < bd) { bd = q; best = n.id; } } if (best) select(best); };
     document.addEventListener('fullscreenchange', () => setTimeout(() => window.dispatchEvent(new Event('resize')), 50));
@@ -365,6 +385,7 @@
     U.cam.goal = { tx: 0, ty: 0, tz: 0, dist: window.innerWidth < 700 ? 1600 : 1750, pitch: U.flat ? -1.5699 : -0.5 }; if (instant) Object.assign(U.cam, U.cam.goal), U.cam.goal = null;
     U.auto = !reduce(); relayout(); overview(); crumbs(); filterBadge();
     history.replaceState(null, '', '#universe/' + U.mode);
+    if (U.map && U.view2 === 'map') U.map.render();
   }
   function back() { if (!U.sel) return home(); const n = U.N[U.sel]; const p = n && (n.proc || n.p); if (p && p !== 'CRUX') focus(p); else home(); }
   function openTo(id) { const n0 = U.N[id]; let x = n0 ? (n0.k === 'step' ? (n0.proc || n0.p) : n0.p) : null; const chain = [];
@@ -378,7 +399,7 @@
     if (!U.kids[id] || n.k === 'gate') return select(id);
     expand(id, !U.open.has(id));
   }
-  function select(id) { U.sel = id; const n = U.N[id]; if (n && (n.k === 'dept' || n.k === 'cluster') && !U.open.has(id) && U.kids[id]) expand(id, true); if (n && n.k === 'process' && !U.open.has(id)) expand(id, true); if (n && (n.k === 'gate' || n.k === 'step')) { openTo(id); relayout(); } panel(); crumbs(); fly(id); history.replaceState(null, '', '#universe/' + U.mode + '/' + encodeURIComponent(id)); }
+  function select(id) { U.sel = id; const n = U.N[id]; if (n && (n.k === 'dept' || n.k === 'cluster') && !U.open.has(id) && U.kids[id]) expand(id, true); if (n && n.k === 'process' && !U.open.has(id)) expand(id, true); if (n && (n.k === 'gate' || n.k === 'step')) { openTo(id); relayout(); } panel(); crumbs(); fly(id); history.replaceState(null, '', '#universe/' + U.mode + '/' + encodeURIComponent(id)); if (U.map && U.view2 === 'map') U.map.render(); }
   function focus(id, instant) { openTo(id); relayout(); select(id); if (instant && U.cam.goal) { Object.assign(U.cam, U.cam.goal); U.cam.goal = null; } }
   function fly(id) { const n = U.N[id]; if (!n || n.tx === undefined) return;
     const pid = n.k === 'process' ? id : (n.k === 'step' || n.k === 'pstep') ? (n.proc || (n.k === 'pstep' ? n.p : null)) : null;
@@ -470,7 +491,7 @@
   function frame(t) {
     if (!U.raf) return;
     U.raf = requestAnimationFrame(frame);
-    if (document.hidden || !U.ctx || U.list) return;
+    if (document.hidden || !U.ctx || U.list || U.view2 === 'map') return;
     const dtm = Math.min(64, t - (U.lastT || t)); U.lastT = t; U.fps = U.fps * 0.95 + (1000 / Math.max(dtm, 1)) * 0.05;
     const c = U.cam, g = c.goal;
     if (g) { let done = true; for (const k of ['tx', 'ty', 'tz', 'dist', 'pitch', 'yaw']) if (g[k] !== undefined) { const v = c[k] + (g[k] - c[k]) * (reduce() ? 1 : 0.09); if (Math.abs(g[k] - v) > (k === 'pitch' || k === 'yaw' ? 0.002 : 0.6)) done = false; c[k] = v; } if (done) c.goal = null; }
@@ -700,7 +721,7 @@
     const top = [...bridgeN.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
     const red = Object.entries(H).filter(([id, h]) => h.basis === 'actual' && h.rag === 'red' && U.N[id] && U.N[id].k === 'doc');
     $('#unip').innerHTML = `<div class="up-h"><small>COMPANY</small><h3>How Crux works</h3></div>
-      <p class="small">Every end-to-end process is drawn as its flow – start, steps, decisions and end – fanning out from the department that owns it. Bright arcs hand the outcome of one process to the start of the next. Open a process to see the SOP flows that carry out each step, with their records; open any step for who does it, how (manual, in a system or automated) and what comes next. Gold pulses show work happening now.</p>
+      <p class="small">${U.view2 === 'map' ? 'The map on the left shows each department, where work passes between them, and – when you open a process or a document – its flowchart: start, steps, decisions with their outcomes, end, who does each step and how. Details of whatever you open appear here. ● marks work happening now. Prefer the spatial view? Use “3D web”.' : 'Every end-to-end process is drawn as its flow – start, steps, decisions and end – fanning out from the department that owns it. Bright arcs hand the outcome of one process to the start of the next. Open a process to see the SOP flows that carry out each step, with their records; open any step for who does it, how (manual, in a system or automated) and what comes next. Gold pulses show work happening now.'}</p>
       <div class="up-kpis"><div><b>${d.depts.length}</b>departments</div><div><b>43</b>processes</div><div><b>${s.bridges ?? '–'}</b>cross-dept hand-offs</div><div><b>${(s.nodes && s.nodes.gate) ?? '–'}</b>decision gates</div></div>
       ${red.length ? `<div class="up-sec"><h4 class="r">Critical now (verified)</h4>${red.slice(0, 6).map(([id, h]) => `<button class="up-link" data-go="${E(id)}"><b>${E(id)}</b> ${E(U.N[id].l)}<small>${E(h.ev[0].why)}</small></button>`).join('')}</div>` : ''}
       ${liveBlockAll()}
@@ -721,8 +742,12 @@
     P.querySelectorAll('[data-go]').forEach(b => b.onclick = e => { e.preventDefault(); const id = b.dataset.go; if (U.N[id] || stepById(id)) focus(id); });
     P.querySelectorAll('[data-gap]').forEach(b => b.onclick = e => { e.preventDefault(); U.gapOpen = b.dataset.gap; U.gf = { pri: '', cls: '', st: '' }; U.sel = null; setMode('gaps'); gapList(); });
     P.querySelectorAll('[data-edge]').forEach(b => b.onclick = e => { e.preventDefault(); edgePanel(b.dataset.edge); });
-    P.querySelectorAll('[data-x]').forEach(b => b.onclick = () => { const a = b.dataset.x; if (a === 'expand') toggle(U.sel); if (a === 'steps') showSteps(U.sel); if (a === 'close') { U.sel = null; overview(); crumbs(); } if (a === 'doc') location.hash = '#documents/' + U.sel; if (a === 'req') raise(U.sel); });
-    const cl = P.querySelector('.up-close'); if (cl) cl.onclick = () => { U.sel = null; P.classList.remove('on'); overview(); crumbs(); if (window.innerWidth < 700) P.classList.remove('on'); };
+    P.querySelectorAll('[data-x]').forEach(b => b.onclick = () => { const a = b.dataset.x; if (a === 'expand') toggle(U.sel); if (a === 'steps') showSteps(U.sel); if (a === 'close') { U.sel = null; overview(); crumbs(); if (U.map && U.view2 === 'map') U.map.render(); } if (a === 'doc') location.hash = '#documents/' + U.sel; if (a === 'req') raise(U.sel); });
+    const cl = P.querySelector('.up-close'); if (cl) cl.onclick = () => { U.sel = null; P.classList.remove('on'); overview(); crumbs(); if (window.innerWidth < 700) P.classList.remove('on'); if (U.map && U.view2 === 'map') U.map.render(); };
+    if (U.view2 === 'map' && window.innerWidth < 700 && U.sel) {   // on phones the map is the main view: details start folded, tap the title to open
+      if (U.peekSel !== U.sel) { P.classList.add('peek'); U.peekSel = U.sel; }
+      const h = P.querySelector('.up-h'); if (h) h.onclick = () => P.classList.toggle('peek');
+    }
   }
   async function panel() {
     const id = U.sel, n = U.N[id] || stepById(id), P = $('#unip'); if (!n) return overview(); P.classList.remove('peek');

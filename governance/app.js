@@ -354,7 +354,7 @@ function vDocuments() {
   if (S.ask && S.askR) drawAsk(); else if (S.ask) ask();
   if (!S.rv && window.ASSIST) ASSIST.reviewStatus().then(() => { if (S.view === 'documents' && !location.hash.split('/')[1]) vDocuments(); }).catch(() => {});
 }
-function rvTag(id) { if (!S.rv || !window.ASSIST) return ''; const st = ASSIST.rvState(id); return st === 'changes' ? '<span class="tag bad">changes requested</span>' : st.startsWith('approved') ? '<span class="tag ok">reviewed</span>' : ''; }
+function rvTag(id) { if (!S.rv || !window.ASSIST) return ''; const st = ASSIST.rvState(id); return st === 'changes' ? '<span class="tag bad">changes requested</span>' : st.startsWith('approved') ? '<span class="tag ok">reviewed</span>' : st === 'recheck' ? '<span class="tag warn">changed since review</span>' : ''; }
 async function getDoc(id) {
   const c = S.docCache[id]; if (c && c.v === (S.dmap[id] || {}).v) return c;
   const d = await rpc('gq_doc', { p_k: S.k, p_id: id }); if (!d) throw new Error('Not found');
@@ -383,7 +383,12 @@ async function changeDraft(docId, request, box, onApplied, onBack) {
   let j; try { j = await fn({ action: 'change', doc: docId, request, preview: true }); } catch (e) { box.innerHTML = `<div class="res bad">${E(e.message)}</div>`; if (onBack) onBack(); return; }
   const show = res => {
     if (!box.isConnected) return;
-    if (res.none) { box.innerHTML = `<div class="res">${E(res.summary)}</div>`; if (onBack) onBack(); return; }
+    if (res.none) {   // nothing in the document changed – say so plainly (the AI's own summary can sound as if it did)
+      box.innerHTML = `<div class="res wait"><b>No change was made to the document.</b>${res.summary ? ` The AI's note: “${E(res.summary)}”.` : ''} Your comments are saved with the review. If the document still needs the change, try again and say which section and what it should say.
+        <div class="row" style="margin-top:8px"><span class="sp"></span><button class="btn sm" id="cdretry">Try again</button></div></div>`;
+      const rb = $('#cdretry'); if (rb) rb.onclick = () => changeDraft(docId, request, box, onApplied, onBack);
+      if (onBack) onBack(); return;
+    }
     previewBox(box, res, async () => { const k = await fn({ action: 'change_apply', plan: res.plan }); delete S.docCache[docId]; if (S.dmap[docId]) { S.dmap[docId].v = k.v; S.dmap[docId].c = true; } toast('Applied – ' + k.summary, 5000); onApplied && onApplied(k); }, onBack);
   };
   if (j.result) return show(j.result);
@@ -445,10 +450,30 @@ function vChanges() {
   const qmap = Object.fromEntries(S.qs.map(q => [q.id, q]));
   $('#main').innerHTML = `<h1>Changes</h1><p class="mut">Everything that changed, in one place: documents rewritten from answers or requests, projects for management, and the latest answers.</p>
     <div class="kpis"><div class="kpi"><b>${Object.keys(S.ans).length}</b><span class="mut small">answers</span></div><div class="kpi"><b>${live.length}</b><span class="mut small">documents changed live</span></div><div class="kpi"><b>${S.projects.length}</b><span class="mut small">projects</span></div></div>
-    <h2>Projects for management</h2><div class="card list" style="padding:6px 14px">${S.projects.map(p => `<a class="it" href="#" data-pj="${p.id}"><span style="flex:1">${E(p.title)}</span><span class="tag">${E(p.status)}</span><span class="mut small">${when(p.at)}</span></a>`).join('') || '<div class="empty">No projects yet. They are drafted when a department answers “Partly” or “Not done yet”.</div>'}</div>
+    <h2>Projects for management</h2><p class="small mut">Drafted when a department answers “Partly” or “Not done yet”. Grouped by department; “similar” marks drafts that look like the same piece of work – open both and keep one.</p>
+    <div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:8px"><input id="pjq" placeholder="Search projects" style="flex:1;min-width:200px" value="${E(S.pjq || '')}"><select id="pjs" style="max-width:220px"><option value="">Any status</option>${[...new Set(S.projects.map(p => p.status))].map(st => `<option${S.pjs === st ? ' selected' : ''}>${E(st)}</option>`).join('')}</select></div>
+    <div id="pjl">${projectList()}</div>
     <h2>Documents changed live</h2><div class="card list" style="padding:6px 14px">${live.map(d => `<a class="it" href="#documents/${E(d.id)}"><span class="id">${E(d.id)}</span><span style="flex:1">${E(d.t)}</span><span class="tag live">v1.${d.v - 1}</span><span class="mut small">${when(d.u)}</span></a>`).join('') || '<div class="empty">No document has been changed yet.</div>'}</div>
     <h2>Latest answers</h2><div class="card list" style="padding:6px 14px">${recent.map(([id, a]) => { const q = qmap[id]; return q ? `<div class="it"><span style="flex:1"><b>${E(q.text)}</b><br><span class="small mut">${E(answerText(q, a))}</span></span><span class="tag">${E(deptName(q.dept))}</span><span class="mut small">${E(a.by || '')} · ${when(a.at)}</span></div>` : ''; }).join('') || '<div class="empty">No answers yet.</div>'}</div>`;
-  $('#main').querySelectorAll('[data-pj]').forEach(a => a.onclick = e => { e.preventDefault(); openProject(+a.dataset.pj); });
+  const wirePj = () => $('#main').querySelectorAll('[data-pj]').forEach(a => a.onclick = e => { e.preventDefault(); openProject(+a.dataset.pj); });
+  wirePj();
+  $('#pjq').oninput = e => { S.pjq = e.target.value; $('#pjl').innerHTML = projectList(); wirePj(); };
+  $('#pjs').onchange = e => { S.pjs = e.target.value; $('#pjl').innerHTML = projectList(); wirePj(); };
+}
+/* Projects grouped by department (of the document or question they came from), with a "similar" hint for likely duplicates. */
+const PJ_STOP = new Set('implementation implement establishment establish formalization formalisation formalize formalise standardization standardisation standardize alignment align project projects framework the and of for with to in a an process policy plan programme program rollout deployment finalization finalisation adoption harmonization regularization across all'.split(' '));
+const pjKey = t => new Set(String(t || '').toLowerCase().replace(/\(.*?\)/g, ' ').replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(w => w.length > 2 && !PJ_STOP.has(w)));
+function projectList() {
+  const q = (S.pjq || '').toLowerCase(), qm = Object.fromEntries(S.qs.map(x => [x.id, x]));
+  const deptOf = p => (S.dmap[p.doc] || {}).d || (qm[p.qid] || {}).dept || '';
+  const L = S.projects.filter(p => (!q || p.title.toLowerCase().includes(q)) && (!S.pjs || p.status === S.pjs));
+  const keys = new Map(S.projects.map(p => [p.id, pjKey(p.title)]));
+  const sim = p => { const a = keys.get(p.id); return S.projects.filter(o => o.id !== p.id && (() => { const b = keys.get(o.id), i = [...a].filter(w => b.has(w)).length, u = new Set([...a, ...b]).size; return u && i / u >= 0.5; })()); };
+  const by = {}; for (const p of L) (by[deptOf(p)] ||= []).push(p);
+  const order = (S.meta.depts || []).map(([k]) => k).concat(['']);
+  const html = order.filter(k => by[k]).map(k => `<h3 style="margin:14px 0 6px">${E(k ? deptName(k) : 'Other')} <span class="tag">${by[k].length}</span></h3><div class="card list" style="padding:6px 14px">${by[k].map(p => { const s2 = sim(p);
+    return `<a class="it" href="#" data-pj="${p.id}"><span style="flex:1">${E(p.title)}${p.doc ? ` <span class="small mut">· ${E(p.doc)}</span>` : ''}${s2.length ? `<br><span class="small" style="color:var(--warn)" title="${E(s2.map(o => o.title).join(' · '))}">similar to ${s2.length} other draft${s2.length > 1 ? 's' : ''}: ${E(s2[0].title.slice(0, 70))}${s2.length > 1 ? '…' : ''}</span>` : ''}</span><span class="tag">${E(p.status)}</span><span class="mut small">${when(p.at)}</span></a>`; }).join('')}</div>`).join('');
+  return html || '<div class="card empty">No projects match.</div>';
 }
 async function openProject(id) {
   let p; try { p = await rpc('gq_project', { p_k: S.k, p_id: id }); } catch (e) { return toast(e.message); }
@@ -900,13 +925,14 @@ window.addEventListener('DOMContentLoaded', boot);
 /* ---------------- My submissions: everything a person sent for AI processing, in plain words ---------------- */
 const JOB_L = { queued: ['Waiting in queue', 'warn'], processing: ['Processing', 'warn'], retry: ['Processing interrupted – saved safely', 'warn'], done: ['Completed', 'ok'], failed: ['Action required', 'bad'] };
 const JOB_K = { answer: 'Answer written into documents', change: 'Document change draft', request: 'Request step' };
+const jobRef = j => { if (j.kind !== 'answer') return j.kind === 'request' ? 'request ' + j.ref : j.ref; const q = (S.qs || []).find(x => x.id === j.ref); return q ? (q.text.length > 80 ? q.text.slice(0, 78) + '…' : q.text) : 'an answer'; };
 async function jobsWatch(now) {
   clearTimeout(S.jobsT);
   try {
     const L = await rpc('gq_jobs_mine', { p_k: S.k });
     const open = L.filter(j => j.status !== 'done' && j.status !== 'failed').length;
     const prev = S.jobsPrev || {};
-    for (const j of L) if (prev[j.id] && prev[j.id] !== 'done' && j.status === 'done') toast(`✓ Completed: ${JOB_K[j.kind] || j.kind} (${j.ref})`, 6000);
+    for (const j of L) if (prev[j.id] && prev[j.id] !== 'done' && j.status === 'done') toast(`✓ Completed: ${JOB_K[j.kind] || j.kind} (${jobRef(j)})`, 6000);
     S.jobsPrev = Object.fromEntries(L.map(j => [j.id, j.status])); S.jobs = L;
     if (S.jobsOpen !== open) { S.jobsOpen = open; const t = $('#minetab'); if (t) t.innerHTML = '🗂 My submissions' + (open ? ` <span class="badge">${open}</span>` : ''); }
     if (S.view === 'mine') vMine(true);
@@ -916,7 +942,9 @@ async function jobsWatch(now) {
 function vMine(quiet) {
   const L = S.jobs || [];
   if (!quiet) jobsWatch();
-  const link = j => j.kind === 'answer' ? `<a href="#questions">${E(j.ref)}</a>` : j.kind === 'change' ? `<a href="#documents/${E(j.ref)}">${E(j.ref)}</a>` : `<a href="#requests/${E(j.ref)}">request ${E(j.ref)}</a>`;
+  // answers are shown by their question, never by the internal question code
+  const qText = id => { const q = (S.qs || []).find(x => x.id === id); return q ? (q.text.length > 90 ? q.text.slice(0, 88) + '…' : q.text) : 'your answer'; };
+  const link = j => j.kind === 'answer' ? `<a href="#questions" title="${E(qText(j.ref))}">${E(qText(j.ref))}</a>` : j.kind === 'change' ? `<a href="#documents/${E(j.ref)}">${E(j.ref)}</a>` : `<a href="#requests/${E(j.ref)}">request ${E(j.ref)}</a>`;
   $('#main').innerHTML = `<h1>My submissions</h1><p class="mut">Work you sent for AI processing. Everything here is already <b>saved</b>. If the AI service is busy, items wait in the queue and continue automatically – you never need to submit them again.</p>
     <div class="card list" style="padding:6px 14px">${L.map(j => `<div class="it" style="flex-wrap:wrap;gap:6px"><span style="flex:1;min-width:220px"><b>${E(JOB_K[j.kind] || j.kind)}</b> · ${link(j)}<br><span class="small mut">Saved ${when(j.at)}${j.done_at ? ' · finished ' + when(j.done_at) : ''} · ${E(j.note || '')}</span></span>
       <span class="tag ${JOB_L[j.status][1]}">${JOB_L[j.status][0]}</span>${j.kind === 'change' && j.status === 'done' && j.result && j.result.plan ? `<button class="btn sm" data-open="${j.id}">Review the draft</button>` : ''}</div>`).join('') || '<div class="empty mut">Nothing yet. Answers that update documents and drafted document changes appear here.</div>'}</div><div id="minebox"></div>`;
@@ -942,6 +970,7 @@ function deptStatus(d, today) {
   return done ? 'prog' : 'none';
 }
 function drawProgress() {
+  document.body.classList.add('wide');   // the two tables need the room
   const P = S.prog, J = S.progJ, f = S.pf || (S.pf = { dept: '', person: '', status: '', due: '' }), today = P.today;
   const pct = (a, n) => n ? Math.round(a / n * 100) : 0;
   const bar = p => `<div class="pbar" style="height:8px;margin-top:4px" aria-label="${p}% complete"><i style="width:${p}%"></i></div>`;
@@ -952,43 +981,47 @@ function drawProgress() {
   const people = P.people.filter(p => (!f.person || p.name === f.person) && (!f.dept || p.depts.includes(f.dept)));
   const pplRow = p => { const ds = D.filter(d => p.depts.includes(d.key)); const t = ds.reduce((x, d) => x + d.tot, 0), dn = ds.reduce((x, d) => x + d.done, 0), dl = ds.map(d => d.deadline).sort()[0];
     const st = ds.length && ds.every(d => d.st === 'done') ? 'done' : ds.some(d => d.st === 'over') ? 'over' : p.jobs_wait ? 'wait' : (p.q_done + p.d_done) ? 'prog' : 'none';
-    return `<tr><td><b>${E(p.name)}</b><br><span class="small mut">${E(p.role === 'mgmt' || p.role === 'owner' ? 'Management' : 'HOD')}</span></td><td class="small">${ds.map(d => E(d.label)).join('<br>') || '–'}</td>
-      <td style="min-width:120px">${pct(dn, t)}%${bar(pct(dn, t))}</td><td>${p.q_done}</td><td>${p.d_done}</td><td>${p.req}</td><td class="small">${p.seen ? when(p.seen) : '<span class="tag bad">never opened</span>'}</td><td class="small">${p.last_save ? when(p.last_save) : '–'}</td>
-      <td class="small">${dl ? E(new Date(dl).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })) : '–'}</td><td><span class="tag ${PST[st][1]}">${PST[st][0]}</span>${p.jobs_wait ? `<br><span class="small mut">${p.jobs_wait} waiting</span>` : ''}${p.jobs_failed ? `<br><span class="tag bad">${p.jobs_failed} need action</span>` : ''}</td></tr>`; };
+    const qa = p.q_all ?? p.q_done, da = p.d_all ?? p.d_done;
+    return `<tr><td><b>${E(p.name)}</b><br><span class="small mut">${E(p.role === 'mgmt' || p.role === 'owner' ? 'Management' : 'HOD')}</span></td><td class="small" data-l="Departments">${ds.map(d => E(d.label)).join('<br>') || '–'}</td>
+      <td style="min-width:120px" data-l="Progress">${pct(dn, t)}%${bar(pct(dn, t))}</td>
+      <td data-l="Answered"><b>${qa}</b>${qa !== p.q_done ? `<br><span class="small mut" title="First-round questions of their own department(s) – the part that counts towards completion">${p.q_done} first-round, own dept</span>` : ''}</td>
+      <td data-l="Reviewed"><b>${da}</b>${da !== p.d_done ? `<br><span class="small mut" title="Documents of their own department(s)">${p.d_done} own dept</span>` : ''}${p.d_recheck ? `<br><span class="tag warn" title="Changed after this person approved them – open Review to re-check">${p.d_recheck} to re-check</span>` : ''}</td>
+      <td data-l="Requests">${p.req}</td><td class="small" data-l="Last opened">${p.seen ? when(p.seen) : '<span class="tag bad">never opened</span>'}</td><td class="small" data-l="Last saved">${p.last_save ? when(p.last_save) : '–'}</td>
+      <td class="small" data-l="Deadline">${dl ? E(new Date(dl).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })) : '–'}</td><td data-l="Status"><span class="tag ${PST[st][1]}">${PST[st][0]}</span>${p.jobs_wait ? `<br><span class="small mut">${p.jobs_wait} waiting</span>` : ''}${p.jobs_failed ? `<br><span class="tag bad">${p.jobs_failed} need action</span>` : ''}</td></tr>`; };
   const dRow = d => { const left = dayDiff(d.deadline, today), tat = d.done_at ? dayDiff(d.done_at.slice(0, 10), d.start) : null;
     return `<tr class="drow" data-k="${d.key}" style="cursor:pointer"><td><b>${E(d.label)}</b><br><span class="small mut">${E(d.hods.join(', ') || 'no HOD assigned')}</span></td>
-      <td>${d.q_done}/${d.q_total}</td><td>${d.d_done}/${d.d_total}</td><td>${d.req_raised}${d.req_open ? ` <span class="small mut">(${d.req_open} open)</span>` : ''}</td>
-      <td style="min-width:130px"><b>${pct(d.done, d.tot)}%</b>${bar(pct(d.done, d.tot))}</td>
-      <td class="small">${new Date(d.deadline).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}<br>${d.st === 'done' ? `done in ${tat} day(s)${d.done_at.slice(0, 10) > d.deadline ? ' – late' : ''}` : left >= 0 ? `${left} day(s) left` : `<b style="color:var(--bad)">${-left} day(s) overdue</b>`}</td>
-      <td><span class="tag ${PST[d.st][1]}">${PST[d.st][0]}</span></td></tr><tr class="dx" id="dx-${d.key}" hidden><td colspan="7"></td></tr>`; };
+      <td data-l="Questions">${d.q_done}/${d.q_total}</td><td data-l="Reviews">${d.d_done}/${d.d_total}${d.d_recheck ? `<br><span class="tag warn" title="Approved earlier, then changed (e.g. by an answer) – re-check in Review">${d.d_recheck} to re-check</span>` : ''}</td><td data-l="Requests">${d.req_raised}${d.req_open ? ` <span class="small mut">(${d.req_open} open)</span>` : ''}</td>
+      <td style="min-width:130px" data-l="Complete"><b>${pct(d.done, d.tot)}%</b>${bar(pct(d.done, d.tot))}</td>
+      <td class="small" data-l="Deadline">${new Date(d.deadline).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}<br><span>${d.st === 'done' ? `done in ${tat} day(s)${d.done_at.slice(0, 10) > d.deadline ? ' – late' : ''}` : left >= 0 ? `${left} day(s) left` : `<b style="color:var(--bad)">${-left} day(s) overdue</b>`}</span></td>
+      <td data-l="Status"><span class="tag ${PST[d.st][1]}">${PST[d.st][0]}</span></td></tr><tr class="dx" id="dx-${d.key}" hidden><td colspan="7"></td></tr>`; };
   const sel = (k, opts, all) => `<select data-pf="${k}" style="max-width:200px"><option value="">${all}</option>${opts.map(([v, l]) => `<option value="${E(v)}"${f[k] === v ? ' selected' : ''}>${E(l)}</option>`).join('')}</select>`;
   const c = J.counts || {};
   $('#main').innerHTML = `<div class="row"><h1 style="flex:1">Progress</h1><button class="btn ghost sm" id="pcsv">Download report (CSV)</button><button class="btn ghost sm" id="pref">↻ Refresh</button></div>
     <p class="mut">Policy &amp; process review exercise, started ${new Date(P.depts[0].start).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })}. Required work per department = its questions (first round) + a review of each of its documents. Requests are counted but are optional.</p>
     <div class="kpis">${[[D.length, 'departments'], [P.people.filter(p => p.depts.length).length, 'HODs assigned'], [pct(done, tot) + '%', 'overall complete'], [done, 'tasks completed'], [tot - done, 'tasks pending'],
       [D.filter(d => d.st === 'prog' || d.st === 'wait').length, 'departments in progress'], [D.filter(d => d.st === 'over').length, 'departments overdue'], [(c.queued || 0) + (c.retry || 0) + (c.processing || 0), 'waiting for processing'],
-      [D.reduce((x, d) => x + d.req_raised, 0), 'requests raised'], [D.reduce((x, d) => x + d.d_done, 0), 'reviews completed'], [D.reduce((x, d) => x + d.q_done, 0), 'questions answered']]
+      [D.reduce((x, d) => x + d.req_raised, 0), 'requests raised'], [D.reduce((x, d) => x + d.d_done, 0), 'documents reviewed'], [D.reduce((x, d) => x + d.q_done, 0), 'first-round questions answered']]
       .map(([v, l]) => `<div class="kpi"><b>${v}</b><span class="mut small">${l}</span></div>`).join('')}</div>
     <div class="card"><div class="row"><b style="flex:1">Overall</b><b>${pct(done, tot)}%</b></div>${bar(pct(done, tot))}<p class="small mut" style="margin:6px 0 0">${done} of ${tot} required items done.</p></div>
     <div class="row" style="flex-wrap:wrap;gap:8px;margin:10px 0">${sel('dept', D.map(d => [d.key, d.label]), 'All departments')}${sel('person', P.people.filter(p => p.depts.length).map(p => [p.name, p.name]), 'Everyone')}
       ${sel('status', Object.entries(PST).map(([k, v]) => [k, v[0]]), 'Any status')}${sel('due', [['week', 'Due within 7 days'], ['over', 'Overdue only']], 'Any deadline')}</div>
     <h2>Departments</h2><p class="small mut">Tap a department for its pending items and who did what.</p>
-    <div class="card" style="overflow-x:auto;padding:0"><table class="t" style="min-width:860px"><tr><th>Department · HODs</th><th>Questions</th><th>Reviews</th><th>Requests</th><th>Complete</th><th>Deadline · TAT</th><th>Status</th></tr>${Df.map(dRow).join('') || '<tr><td colspan="7" class="mut">Nothing matches.</td></tr>'}</table></div>
-    <h2>Individuals</h2><p class="small mut">Progress = completion of the departments the person heads (shared departments count for each HOD). Answered / reviewed = done by that person.</p>
-    <div class="card" style="overflow-x:auto;padding:0"><table class="t" style="min-width:900px"><tr><th>Name</th><th>Departments</th><th>Progress</th><th>Answered</th><th>Reviewed</th><th>Requests</th><th>Last opened</th><th>Last saved</th><th>Deadline</th><th>Status</th></tr>${people.filter(p => p.depts.length).map(pplRow).join('')}</table></div>
+    <div class="card" style="overflow-x:auto;padding:0"><table class="t rsp" style="min-width:860px"><tr><th>Department · HODs</th><th>Questions</th><th>Reviews</th><th>Requests</th><th>Complete</th><th>Deadline · TAT</th><th>Status</th></tr>${Df.map(dRow).join('') || '<tr><td colspan="7" class="mut">Nothing matches.</td></tr>'}</table></div>
+    <h2>Individuals</h2><p class="small mut">Progress = completion of the departments the person heads (shared departments count for each HOD). Answered and Reviewed = everything that person did, in any department and either round; the grey line underneath is the part that counts towards their own departments.</p>
+    <div class="card" style="overflow-x:auto;padding:0"><table class="t rsp" style="min-width:900px"><tr><th>Name</th><th>Departments</th><th>Progress</th><th>Answered</th><th>Reviewed</th><th>Requests</th><th>Last opened</th><th>Last saved</th><th>Deadline</th><th>Status</th></tr>${people.filter(p => p.depts.length).map(pplRow).join('')}</table></div>
     <h2>AI processing</h2><div class="card">${J.paused ? '<div class="res bad">AI processing is paused for now (capacity). All submissions are saved and resume automatically.</div>' : ''}
       <div class="kpis">${[['queued', 'waiting'], ['processing', 'processing'], ['retry', 'awaiting retry'], ['failed', 'need intervention'], ['done', 'completed']].map(([k, l]) => `<div class="kpi"><b>${c[k] || 0}</b><span class="mut small">${l}</span></div>`).join('')}</div>
-      <p class="small mut">Last successful processing: ${J.last_ok ? when(J.last_ok) : '–'}${c.oldest_waiting ? ' · oldest waiting since ' + when(c.oldest_waiting) : ''}${J.pause && J.pause.reason ? ` · <b>technical:</b> ${E(J.pause.reason)} ${J.pause.until ? 'until ' + when(J.pause.until) : ''} – ${E(J.pause.last_err || '')}` : ''}</p>
-      ${(J.open || []).map(j => `<div class="part"><span class="tag ${JOB_L[j.status][1]}">${JOB_L[j.status][0]}</span><b style="flex:1">${E(JOB_K[j.kind] || j.kind)} · ${E(j.ref)}</b><span class="small mut">${E(j.by || '')} · ${when(j.at)} · ${j.attempts} attempt(s)${j.tech ? ' · ' + E(j.tech) : ''}</span>${j.status === 'failed' && can('people') ? `<button class="btn ghost sm" data-jr="${j.id}">Restart</button>` : ''}</div>`).join('')}</div>`;
+      <p class="small mut">Last successful processing: ${J.last_ok ? when(J.last_ok) : '–'}${c.oldest_waiting ? ' · oldest waiting since ' + when(c.oldest_waiting) : ''}${J.pause && J.pause.reason && (!J.pause.until || new Date(J.pause.until) > new Date()) ? ` · <b>technical:</b> ${E(J.pause.reason)} ${J.pause.until ? 'until ' + when(J.pause.until) : ''} – ${E(J.pause.last_err || '')}` : ''}</p>
+      ${(J.open || []).map(j => `<div class="part"><span class="tag ${JOB_L[j.status][1]}">${JOB_L[j.status][0]}</span><b style="flex:1">${E(JOB_K[j.kind] || j.kind)} · ${E(jobRef(j))}</b><span class="small mut">${E(j.by || '')} · ${when(j.at)} · ${j.attempts} attempt(s)${j.tech ? ' · ' + E(j.tech) : ''}</span>${j.status === 'failed' && can('people') ? `<button class="btn ghost sm" data-jr="${j.id}">Restart</button>` : ''}</div>`).join('')}</div>`;
   $('#main').querySelectorAll('[data-pf]').forEach(x => x.onchange = () => { f[x.dataset.pf] = x.value; drawProgress(); });
   $('#pref').onclick = vProgress;
   $('#main').querySelectorAll('[data-jr]').forEach(b => b.onclick = async () => { try { await rpc('gq_job_retry', { p_k: S.k, p_id: +b.dataset.jr }); toast('Restarted'); vProgress(); } catch (e) { toast(e.message, 5000); } });
   $('#main').querySelectorAll('.drow').forEach(r => r.onclick = () => deptDetail(r.dataset.k));
   $('#pcsv').onclick = () => { const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const rows = [['Department', 'HODs', 'Questions answered', 'Questions total', 'Reviews done', 'Documents total', 'Requests raised', 'Requests open', 'Complete %', 'Start', 'Deadline', 'Status', 'Completed on'].map(q).join(',')]
-      .concat(D.map(d => [d.label, d.hods.join('; '), d.q_done, d.q_total, d.d_done, d.d_total, d.req_raised, d.req_open, pct(d.done, d.tot), d.start, d.deadline, PST[d.st][0], d.done_at ? d.done_at.slice(0, 10) : ''].map(q).join(',')))
-      .concat(['', ['Person', 'Departments', 'Answered', 'Reviewed', 'Requests', 'Last opened', 'Last saved'].map(q).join(',')])
-      .concat(P.people.filter(p => p.depts.length).map(p => [p.name, p.depts.map(deptName).join('; '), p.q_done, p.d_done, p.req, p.seen || '', p.last_save || ''].map(q).join(',')));
+    const rows = [['Department', 'HODs', 'Questions answered', 'Questions total', 'Reviews done', 'Documents total', 'Changed since approval (re-check)', 'Requests raised', 'Requests open', 'Complete %', 'Start', 'Deadline', 'Status', 'Completed on'].map(q).join(',')]
+      .concat(D.map(d => [d.label, d.hods.join('; '), d.q_done, d.q_total, d.d_done, d.d_total, d.d_recheck || 0, d.req_raised, d.req_open, pct(d.done, d.tot), d.start, d.deadline, PST[d.st][0], d.done_at ? d.done_at.slice(0, 10) : ''].map(q).join(',')))
+      .concat(['', ['Person', 'Departments', 'Answered (all)', 'Answered (first round, own depts)', 'Documents reviewed (all)', 'Documents reviewed (own depts)', 'To re-check', 'Requests', 'Last opened', 'Last saved'].map(q).join(',')])
+      .concat(P.people.filter(p => p.depts.length).map(p => [p.name, p.depts.map(deptName).join('; '), p.q_all ?? p.q_done, p.q_done, p.d_all ?? p.d_done, p.d_done, p.d_recheck || 0, p.req, p.seen || '', p.last_save || ''].map(q).join(',')));
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + rows.join('\n')], { type: 'text/csv' })); a.download = `crux-policy-progress-${today}.csv`; a.click(); };
 }
 async function deptDetail(k) {

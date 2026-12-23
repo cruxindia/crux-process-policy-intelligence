@@ -158,3 +158,16 @@ h2.flash{background:#fff1a8;transition:background 1s}
 .ans-sum{font-size:16px;font-weight:600;color:var(--ink)}.ans h4{margin:12px 0 4px;font-size:13px;color:var(--brand)}.ans p{margin:4px 0}
 .ans .cite{font-size:11px;background:#e3ebff;border-radius:5px;padding:0 5px;margin:0 2px;text-decoration:none;font-family:ui-monospace,Consolas,monospace}
 .ans .refs{padding-left:18px}.ans-gap{background:#fff4dc;border:1px solid #f0d58a;border-radius:9px;padding:8px 12px;margin-top:10px;font-size:13px}
+/* responsive tables: on phones each row becomes a small card with labelled values (23-Dec-2026) */
+@media (max-width:760px){
+  table.t.rsp{min-width:0!important}
+  table.t.rsp,table.t.rsp tbody,table.t.rsp tr,table.t.rsp td{display:block;width:auto}
+  table.t.rsp tr:first-child{display:none}
+  table.t.rsp tr{padding:10px 12px;border-bottom:1px solid #eef0f5}
+  table.t.rsp tr.dx[hidden]{display:none}
+  table.t.rsp td{border:0;padding:3px 0}
+  table.t.rsp td[data-l]{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline}
+  table.t.rsp td[data-l] br{display:none}
+  table.t.rsp td[data-l]::before{content:attr(data-l);flex:0 0 108px;color:#5b6478;font-size:12px}
+  table.t.rsp td[data-l] .pbar{flex:1}
+}
