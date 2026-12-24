@@ -253,7 +253,7 @@ window.ORGCHART = (() => {
   function vAnalyse() {
     const CC = Object.values(O.m.chairs), st = O.m.stats, F = O.m.findings || [], kr = CC.map(c => kra(c.id)).filter(Boolean);
     const byType = {}; F.filter(open).forEach(f => byType[f.cls] = (byType[f.cls] || 0) + 1);
-    const TN = { O1: 'Chair without a position charter', O2: 'Reporting line not stated', O3: 'Documents disagree', O4: 'No process names the chair', O5: 'Old title in documents', O8: 'Department without a charter', O9: 'Lane not matching a chair', O10: 'Step without a lane', O12: 'Salary day against the statute', O13: 'Law quoted wrongly' };
+    const TN = { O1: 'Chair without a position charter', O2: 'Reporting line not stated', O3: 'Documents disagree', O4: 'No process names the chair', O5: 'Old title in documents', O8: 'Department without a charter', O9: 'Lane not matching a chair', O10: 'RACI column without a role', O11: 'Oct-2026 chair with no place', O12: 'Salary day against the statute', O13: 'Law quoted wrongly' };
     const dk = {}; CC.forEach(c => { const k = kra(c.id); if (!k) return; k.need.forEach((d, i) => { dk[d] = dk[d] || [0, 0]; dk[d][1]++; if (k.st[i] === 'ok') dk[d][0]++; }); });
     $('#ocv').innerHTML = withPanel(`<div class="tiles">${[[st.chairs, 'chairs in the chart'], [st.with_charter, 'with a position charter'], [st.stated_lines, 'reporting lines stated'], [st.proposed_lines, 'lines proposed for review'],
         [st.filled + st.named, 'chairs with a named person'], [st.unknown, 'chairs with nobody named'], [st.depth, 'levels below the Board'], [F.filter(open).length, 'open loose ends'],
