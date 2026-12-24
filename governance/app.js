@@ -156,7 +156,7 @@ async function poll() {
 const NAV = [
   ['Work', [['progress', '📊', 'Progress'], ['questions', '①', 'Questions'], ['review', '②', 'Review'], ['requests', '③', 'Requests']]],
   ['Library', [['documents', '📄', 'Documents'], ['changes', '✎', 'Changes'], ['laws', '⚖', 'Laws'], ['books', '📚', 'Books'], ['roles', '🧭', 'Know your role'], ['training', '🎓', 'Training'], ['sign', '✍', 'Sign & print']]],
-  ['Explore', [['universe', '🌐', 'Process Universe']]],
+  ['Explore', [['universe', '🌐', 'Process Universe'], ['org', '🏢', 'Org chart']]],
   ['You', [['mine', '🗂', 'My submissions'], ['admin', '👥', 'People']]]
 ];
 function navAllowed(k) {
@@ -224,7 +224,8 @@ function route(keep) {
   const y = keep ? scrollY : 0;
   const views = { questions: vQuestions, documents: () => a ? Promise.resolve(vDoc(a)).then(() => b && jumpSec(b)) : vDocuments(), books: () => a ? Promise.resolve(vBook(a, b)).then(() => c && jumpDoc(c)) : vBooks(), changes: vChanges, admin: vAdmin, requests: () => a ? vRequest(+a) : vRequests(), sign: () => vSign(a, b), training: vTraining, progress: vProgress, mine: vMine,
     review: () => a ? ASSIST.vReviewDoc(a) : ASSIST.vReview(), laws: () => a ? ASSIST.vLaw(a) : ASSIST.vLaws(),
-    universe: () => window.UNIVERSE ? UNIVERSE.view(a, b ? decodeURIComponent(b) : null) : vQuestions() };
+    universe: () => window.UNIVERSE ? UNIVERSE.view(a, b ? decodeURIComponent(b) : null) : vQuestions(),
+    org: () => window.ORGCHART ? ORGCHART.view(a, b ? decodeURIComponent(b) : null) : vQuestions() };
   if ((v === 'admin' && !can('people')) || (v === 'progress' && !can('dashboard')) || (v === 'books' && !can('books'))) { location.hash = '#questions'; return; }
   (views[v] || vQuestions)();
   if (keep) scrollTo(0, y); else scrollTo(0, 0);
