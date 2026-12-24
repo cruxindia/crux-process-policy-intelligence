@@ -1,0 +1,111 @@
+/**
+ * CRUX Policy ↔ HRMS link – Google Apps Script (24-Dec-2026)
+ *
+ * What it does
+ *   Your Apps Script HRMS reads the role library from CRUX Policy – designations, KRAs, KPIs, processes, documents
+ *   and the department / designation books – and creates each new joiner's personal sign-off link for their designation.
+ *   The joining pack for a designation follows the current documents in CRUX Policy by itself, so both tools stay in step.
+ *
+ * Set-up (once)
+ *   1. CRUX Policy → ☰ → People → "HRMS link" → Connect. Copy the key (it is shown only once).
+ *   2. In this Apps Script project: Project settings → Script properties → add CRUX_API_KEY = <the key>.
+ *   3. Run cruxTest() once from the editor and allow the external request.
+ *   4. Optional: add a daily time-driven trigger for cruxSyncCheck() and cruxRolesToSheet().
+ *
+ * Nothing secret is in this file. Never paste the key into a sheet, a document or an email.
+ */
+const CRUX_API = 'https://pahzxpileudulljgaciw.supabase.co/functions/v1/crux-roles/v1';
+
+function cruxCall_(method, path, body) {
+  const key = PropertiesService.getScriptProperties().getProperty('CRUX_API_KEY');
+  if (!key) throw new Error('Add CRUX_API_KEY in Project settings → Script properties first.');
+  const opt = { method: method, headers: { 'x-api-key': key }, muteHttpExceptions: true };
+  if (body) { opt.contentType = 'application/json'; opt.payload = JSON.stringify(body); }
+  const res = UrlFetchApp.fetch(CRUX_API + path, opt);
+  const code = res.getResponseCode(), text = res.getContentText();
+  let data = text;
+  try { data = JSON.parse(text); } catch (e) { /* HTML or text */ }
+  if (code >= 300) throw new Error('CRUX Policy ' + code + ': ' + (data && data.error ? data.error : text.slice(0, 300)));
+  return data;
+}
+
+/** Quick check from the editor. */
+function cruxTest() {
+  const p = cruxCall_('get', '/ping');
+  Logger.log('Connected. Role library ' + p.roles_built + ' (hash ' + p.roles_hash + '), documents updated ' + p.documents_updated);
+  Logger.log(cruxRoles().length + ' designations');
+}
+
+/** All designations: [{ id:'PC-024', title, aliases, department, department_name, reports_to, kras, kpis, processes, book, field }] */
+function cruxRoles() { return cruxCall_('get', '/roles').roles; }
+
+/** One designation: purpose, responsibilities, requirements, kras [{n,title,desc,kpis:[n]}], kpis [{n,text}],
+ *  processes [{doc,title,role,activities}], docs {role, processes, approvals, department, forms, related},
+ *  joining {sign_docs, instruments, training, courses}, book (key of the role book). */
+function cruxRole(id) { return cruxCall_('get', '/roles/' + encodeURIComponent(id)); }
+
+/** Departments with their designations and documents. */
+function cruxDepartments() { return cruxCall_('get', '/departments').departments; }
+function cruxDepartment(id) { return cruxCall_('get', '/departments/' + encodeURIComponent(id)); }
+
+/** A document in its current version – JSON (sections) or a ready HTML page. */
+function cruxDocument(id) { return cruxCall_('get', '/documents/' + encodeURIComponent(id)); }
+function cruxDocumentHtml(id) { return cruxCall_('get', '/documents/' + encodeURIComponent(id) + '?format=html'); }
+/** Saves a document as PDF in a Drive folder (or returns the PDF blob when no folder is given). */
+function cruxDocumentPdf(id, folderId) {
+  const blob = Utilities.newBlob(cruxDocumentHtml(id), 'text/html', 'CRUX_' + id + '.html').getAs('application/pdf').setName('CRUX_' + id + '.pdf');
+  return folderId ? DriveApp.getFolderById(folderId).createFile(blob) : blob;
+}
+
+/** Role and department books: list, and download one (the link from CRUX Policy works for 10 minutes). */
+function cruxBooks() { return cruxCall_('get', '/books').books; }
+function cruxBookPdf(bookKey, folderId) {           // bookKey e.g. 'role_PC-024' or 'dept_CH-003'
+  const b = cruxCall_('get', '/books/' + encodeURIComponent(bookKey));
+  const blob = UrlFetchApp.fetch(b.url).getBlob().setName(b.file);
+  return folderId ? DriveApp.getFolderById(folderId).createFile(blob) : blob;
+}
+
+/**
+ * Onboard a new joiner – creates their personal sign-off link in CRUX Policy for their designation's joining pack
+ * (role documents + appointment letter + confidentiality undertaking + conflict-of-interest declaration; training first).
+ *   person = {
+ *     designation: 'PC-024', name: 'Full name', contact: 'email or mobile',
+ *     fields: { emp_code, emp_addr, location, join_date, letter_date, ref, probation, probation_notice, notice,
+ *               work_days, office_start, office_end, lunch, basic, hra, other, gross, employer_pf, ctc, co_rep, co_rep_role }
+ *   }
+ * Name, designation, department and reporting line are filled in from CRUX Policy unless you send them in fields.
+ * Returns { id, sign_url, pack, pack_title, training, items:[{type,id,title,version}], status_url }.
+ * Send sign_url to the person (it is personal). Keep id in your HRMS to check the status.
+ */
+function cruxOnboard(person) { return cruxCall_('post', '/onboarding', person); }
+
+/** Status of an onboarding link: { status: 'sent'|'opened'|'signed'|'revoked', opened_at, signed_at, training_passed, ... } */
+function cruxOnboardingStatus(id) { return cruxCall_('get', '/onboarding/' + id); }
+
+/** Daily: tells you what changed in CRUX Policy since the last run (roles, books, documents). */
+function cruxSyncCheck() {
+  const props = PropertiesService.getScriptProperties(), s = cruxCall_('get', '/sync');
+  const last = JSON.parse(props.getProperty('CRUX_SYNC') || '{}'), changed = [];
+  if (last.roles_hash !== s.roles_hash) changed.push('roles');
+  Object.keys(s.books || {}).forEach(function (k) { if ((last.books || {})[k] !== s.books[k]) changed.push(k); });
+  props.setProperty('CRUX_SYNC', JSON.stringify({ roles_hash: s.roles_hash, books: s.books, at: new Date().toISOString() }));
+  Logger.log(changed.length ? 'Changed: ' + changed.join(', ') : 'No change');
+  return { changed: changed, documents_updated: s.documents_updated, roles_updated: s.roles_updated };
+}
+
+/** Writes the designation list to a sheet named "CRUX Roles" (for drop-downs in the HRMS). */
+function cruxRolesToSheet() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet(), sh = ss.getSheetByName('CRUX Roles') || ss.insertSheet('CRUX Roles');
+  const rows = [['Designation ID', 'Designation', 'Department', 'KRAs', 'KPIs', 'Processes', 'Role book', 'Field role']]
+    .concat(cruxRoles().map(function (r) { return [r.id, r.title, r.department_name || '', r.kras, r.kpis, r.processes, r.book || '', r.field ? 'Yes' : 'No']; }));
+  sh.clearContents(); sh.getRange(1, 1, rows.length, rows[0].length).setValues(rows); sh.setFrozenRows(1);
+}
+
+/** Example: onboard from a row of your joiners sheet (adapt the column names to your HRMS). */
+function cruxOnboardExample() {
+  const r = cruxOnboard({
+    designation: 'PC-024', name: 'Test Joiner', contact: 'test@example.com',
+    fields: { emp_code: 'TEST-001', location: 'Pune – Crux Branch', join_date: '2027-01-02' }
+  });
+  Logger.log(r.sign_url + ' (record ' + r.id + ', pack ' + r.pack + ')');
+}

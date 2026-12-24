@@ -155,7 +155,7 @@ async function poll() {
 /* ---------------- navigation: a hamburger menu that slides in from the left (23-Dec-2026) ---------------- */
 const NAV = [
   ['Work', [['progress', '📊', 'Progress'], ['questions', '①', 'Questions'], ['review', '②', 'Review'], ['requests', '③', 'Requests']]],
-  ['Library', [['documents', '📄', 'Documents'], ['changes', '✎', 'Changes'], ['laws', '⚖', 'Laws'], ['books', '📚', 'Books'], ['training', '🎓', 'Training'], ['sign', '✍', 'Sign & print']]],
+  ['Library', [['documents', '📄', 'Documents'], ['changes', '✎', 'Changes'], ['laws', '⚖', 'Laws'], ['books', '📚', 'Books'], ['roles', '🧭', 'Know your role'], ['training', '🎓', 'Training'], ['sign', '✍', 'Sign & print']]],
   ['Explore', [['universe', '🌐', 'Process Universe']]],
   ['You', [['mine', '🗂', 'My submissions'], ['admin', '👥', 'People']]]
 ];
@@ -172,7 +172,7 @@ function mineInner(n) { return `<i aria-hidden="true">🗂</i><span>My submissio
 function tabs() {
   const cur = S.view || 'universe', jobs = S.jobsOpen || 0;
   const groups = NAV.map(([g, items]) => { const its = items.filter(([k]) => navAllowed(k)); if (!its.length) return '';
-    return `<div class="dr-grp"><div class="dr-gt">${g}</div>${its.map(([k, ic, l]) => `<a href="#${k}" class="${cur === k ? 'on' : ''}"${cur === k ? ' aria-current="page"' : ''}${k === 'mine' ? ' id="minetab"' : ''}>${k === 'mine' ? mineInner(jobs) : `<i aria-hidden="true">${ic}</i><span>${l}</span>`}</a>`).join('')}</div>`; }).join('');
+    return `<div class="dr-grp"><div class="dr-gt">${g}</div>${its.map(([k, ic, l]) => `<a href="${k === 'roles' ? 'roles/' : '#' + k}"${k === 'roles' ? ' target="_blank" rel="noopener"' : ''} class="${cur === k ? 'on' : ''}"${cur === k ? ' aria-current="page"' : ''}${k === 'mine' ? ' id="minetab"' : ''}>${k === 'mine' ? mineInner(jobs) : `<i aria-hidden="true">${ic}</i><span>${l}</span>`}</a>`).join('')}</div>`; }).join('');
   const who = S.me ? E(S.me.name) + (S.me.mgmt ? ' · Management' : scope().length ? ' · ' + E(scope().map(deptName).join(', ')) : '') : '';
   $('#tabs').innerHTML = `<div class="dr-head"><span class="logochip"><img src="logo.png" alt=""></span><b>CRUX Policy</b><button class="dr-x" id="menux" type="button" aria-label="Close the menu">✕</button></div>${groups}<div class="dr-foot">${who}<button class="dr-out" id="drout" type="button">Sign out</button></div>`;
   const pt = $('#pagetitle'); if (pt) pt.textContent = navLabel(cur);
@@ -474,13 +474,44 @@ function vBooks() {
   const B = S.meta.books || {}, order = S.meta.book_order || Object.keys(B);
   $('#main').innerHTML = `<h1>Books</h1><p class="mut">The web books always show the current text, including today's answers. The PDF edition on Drive is rebuilt every day.</p>
     ${order.filter(k => B[k]).map(k => { const b = B[k]; const n = b.parts.reduce((s, p) => s + p.docs.length, 0); return `<div class="card bookhead"><div style="flex:1"><a href="#books/${k}"><b style="font-size:17px">${E(b.title)}</b></a><div class="small mut">${E(b.edn)} · ${n} documents</div></div><a class="btn sm" href="#books/${k}">Read</a>${b.pdf && can('people') ? `<a class="btn ghost sm" href="${E(b.pdf)}" target="_blank" rel="noopener">PDF edition</a>` : ''}</div>`; }).join('')}
-    ${S.meta.pack_pdf && can('people') ? `<p class="small"><a href="${E(S.meta.pack_pdf)}" target="_blank" rel="noopener">Adoption pack (PDF)</a></p>` : ''}`;
+    ${S.meta.pack_pdf && can('people') ? `<p class="small"><a href="${E(S.meta.pack_pdf)}" target="_blank" rel="noopener">Adoption pack (PDF)</a></p>` : ''}
+    <h2>For clients</h2><div id="rbclient"><div class="loading">Loading…</div></div>
+    <h2>By department &amp; designation</h2><p class="mut small">One book for each department and each designation: the charter, the processes the role runs, the department's policies and forms, and the policies for everyone. Read it here or download the PDF to share inside Crux. Everyone else finds their own role in <a href="roles/" target="_blank" rel="noopener">Know your role</a>.</p>
+    <div id="rbooks"><div class="loading">Loading…</div></div>`;
+  roleBooks();
+}
+/* Department, designation and client books (role library, 24-Dec-2026). PDFs are private: each download is a link that works for 5 minutes. */
+async function roleIndex() { if (!S.roleIx) S.roleIx = await rpc('gq_roles_get', { p_code: null, p_k: S.k, p_id: 'index' }); return S.roleIx; }
+const mbs = b => b ? (b / 1048576).toFixed(1) + ' MB' : '';
+async function roleBooks() {
+  let X; try { X = await roleIndex(); } catch (e) { const el = $('#rbooks'); if (el) el.innerHTML = `<div class="card empty">${E(e.message)}</div>`; const c = $('#rbclient'); if (c) c.innerHTML = ''; return; }
+  const B = X.books || {}, row = (k, label, sub) => { const b = B[k]; if (!b) return `<div class="part"><div style="flex:1"><b>${E(label)}</b><div class="small mut">${E(sub || '')} · book not built yet</div></div></div>`;
+    return `<div class="part"><div style="flex:1"><a href="#books/${E(k)}"><b>${E(label)}</b></a><div class="small mut">${E(sub || b.edn)} · ${b.docs} documents · ${b.pages} pages · ${mbs(b.bytes)}</div></div><a class="btn ghost sm" href="#books/${E(k)}">Read</a><button class="btn sm" data-pdf="${E(k)}">PDF</button></div>`; };
+  const c = $('#rbclient');
+  if (c) c.innerHTML = B.client ? `<div class="card"><p class="small mut" style="margin-top:0">The company policies banks and other clients ask for in due diligence, tenders and empanelment – ethics and anti-bribery, data protection and information security, business continuity, service quality, people and workplace, and the controls on Business Associates. Internal review notes are left out. Send it only to the client named in your covering letter.</p>${row('client', B.client.title, B.client.edn)}</div>` : '';
+  const el = $('#rbooks'); if (!el) return;
+  el.innerHTML = X.departments.map(g => `<div class="card"><div class="dr-gt" style="margin:0 0 4px">${E(g.name)}</div>${row(g.book || 'dept_' + g.id, g.name + ' – department book', g.title)}
+      ${X.designations.filter(d => d.department === g.id).map(d => row(d.book || 'role_' + d.id, d.title, 'Role book · ' + d.id)).join('')}</div>`).join('')
+    + (X.designations.some(d => !d.department) ? `<p class="small mut">Not in a book yet: ${X.designations.filter(d => !d.department).map(d => E(d.title) + ' (' + E(d.id) + ')').join(', ')} – the position charter needs to be confirmed first.</p>` : '');
+  $('#main').querySelectorAll('[data-pdf]').forEach(b => b.onclick = () => roleBookPdf(b.dataset.pdf, b));
+}
+async function roleBookPdf(key, btn) {
+  const t = btn.textContent; btn.disabled = true; btn.textContent = 'Preparing…';
+  try {
+    const r = await fetch(`${SUPA}/functions/v1/crux-roles/book`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ b: key, k: S.k }) });
+    const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'Could not prepare the PDF');
+    const a = document.createElement('a'); a.href = j.url; a.rel = 'noopener'; document.body.appendChild(a); a.click(); a.remove(); toast('Downloading ' + j.file);
+  } catch (e) { toast(e.message, 5000); } finally { btn.disabled = false; btn.textContent = t; }
 }
 async function vBook(k, part) {
-  const b = (S.meta.books || {})[k]; if (!b) return vBooks();
+  let b = (S.meta.books || {})[k], rb = null;
+  if (!b && /^(role_|dept_)[A-Z]{2}-\d{3}$|^client$/.test(k)) { try { await roleIndex(); } catch (e) {} rb = ((S.roleIx || {}).books || {})[k];
+    if (rb) b = { title: rb.title, edn: rb.edn, parts: rb.parts.map((p, i) => ({ n: ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'][i], ...p })) }; }
+  if (!b) return vBooks();
   if (part === undefined) {
-    $('#main').innerHTML = `<div class="row noprint"><a href="#books" class="btn ghost sm">← Books</a></div><h1>${E(b.title)}</h1><p class="mut">${E(b.edn)}</p>
+    $('#main').innerHTML = `<div class="row noprint"><a href="#books" class="btn ghost sm">← Books</a>${rb ? `<span class="sp"></span><button class="btn sm" id="rbpdf">PDF · ${rb.pages} pages · ${mbs(rb.bytes)}</button>` : ''}</div><h1>${E(b.title)}</h1><p class="mut">${E(b.edn)}</p>
       <div class="card">${b.parts.map((p, i) => `<div class="part"><div style="flex:1"><b>Part ${E(p.n)} – ${E(p.title)}</b><div class="small mut">${p.docs.length} documents</div></div><a class="btn sm" href="#books/${k}/${i}">Read</a></div>`).join('')}</div>`;
+    const pb = $('#rbpdf'); if (pb) pb.onclick = () => roleBookPdf(k, pb);
     return;
   }
   const p = b.parts[+part]; if (!p) return vBook(k);
@@ -489,7 +520,8 @@ async function vBook(k, part) {
   const ids = p.docs;
   for (let i = 0; i < ids.length; i += 20) {
     const need = ids.slice(i, i + 20).filter(id => !(S.docCache[id] && S.docCache[id].v === (S.dmap[id] || {}).v));
-    if (need.length) { try { const got = await rpc('gq_book', { p_k: S.k, p_ids: need }); for (const [id, d] of Object.entries(got)) S.docCache[id] = { id, ...d, owner: (S.dmap[id] || {}).o, history: [] }; } catch (e) { toast(e.message); } }
+    if (need.length) { try { const got = rb ? (await rpc('gq_roles_docs', { p_code: null, p_k: S.k, p_ids: need })).docs || {} : await rpc('gq_book', { p_k: S.k, p_ids: need });
+      for (const [id, d] of Object.entries(got)) S.docCache[id] = { id, ...d, owner: (S.dmap[id] || {}).o, history: [] }; } catch (e) { toast(e.message); } }
     if (!$('#bk')) return;
     $('#bk').insertAdjacentHTML('beforeend', ids.slice(i, i + 20).map(id => S.docCache[id] ? docHTML(S.docCache[id]) : '').join(''));
   }
@@ -681,6 +713,7 @@ async function vAdmin() {
       <div class="row"><span class="sp"></span><button class="btn" id="padd">Create link</button></div><div id="pout"></div></div>
     <h2>Security log</h2><div class="card" id="audit"><span class="mut">Loading…</span></div>
     <h2>Issue &amp; Risk Logger connection</h2><div class="card" id="irl"><span class="mut">Loading…</span></div>
+    <h2>HRMS link (Google Apps Script)</h2><div class="card" id="hrms"><span class="mut">Loading…</span></div>
     <h2>Training</h2><div class="card"><a href="#training">Courses, invite code and completions are in the 🎓 Training tab →</a></div>`;
   const pick = box => { box.querySelectorAll('[data-d]').forEach(b => b.onclick = () => b.classList.toggle('sel')); return () => [...box.querySelectorAll('.opt.sel')].map(b => b.dataset.d); };
   const addSel = pick($('#pdx'));
@@ -721,6 +754,18 @@ async function vAdmin() {
     const rv = $('#irlrv'); if (rv) rv.onclick = () => { if (rv.dataset.sure !== '1') { rv.dataset.sure = '1'; rv.textContent = 'Press again to disconnect'; return; } irl('revoke'); };
   }).catch(e => { const el = $('#irl'); if (el) el.innerHTML = `<span class="mut">${E(e.message)}</span>`; });
   irl('status');
+  const hrms = (act) => rpc('gq_hrms_admin', { p_k: S.k, p_action: act }).then(t => { const el = $('#hrms'); if (!el) return;
+    const dir = location.origin + location.pathname.replace(/[^/]*$/, ''), api = `${SUPA}/functions/v1/crux-roles/v1`;
+    el.innerHTML = `<p class="mut small">Your HRMS reads the roles, KRAs, KPIs, documents and books from here, and creates each new joiner's sign-off link for their designation. Packs follow the current documents by themselves.</p>
+      <div class="part"><b style="flex:1">API address</b><input value="${E(api)}" readonly onclick="this.select()" style="max-width:420px"></div>
+      <div class="part"><b style="flex:1">Key</b><span class="tag ${t.active ? 'ok' : ''}">${t.active ? 'active · ends …' + E(t.last4 || '') : 'not connected'}</span></div>
+      ${t.created_at ? `<div class="part"><b style="flex:1">Created</b><span class="mut small">${when(t.created_at)}${t.created_by ? ' by ' + E(t.created_by) : ''}${t.last_used ? ' · last used ' + when(t.last_used) : ' · not used yet'}</span></div>` : ''}
+      ${t.key ? `<div class="res ok"><b>HRMS key – copy it now, it is shown only once.</b> Put it in the Apps Script project under Project settings → Script properties as <code>CRUX_API_KEY</code>. <input value="${E(t.key)}" readonly onclick="this.select()" style="margin-top:6px"></div>` : ''}
+      <div class="row" style="margin-top:8px"><a class="btn ghost sm" href="${E(dir)}roles/hrms_apps_script.txt" target="_blank" rel="noopener">Apps Script code</a><a class="btn ghost sm" href="roles/" target="_blank" rel="noopener">Know your role</a><span class="sp"></span>${t.active ? '<button class="btn link" id="hrmsrv">Disconnect</button>' : ''}<button class="btn ghost sm" id="hrmsnew">${t.active ? 'New key' : 'Connect'}</button></div>`;
+    $('#hrmsnew').onclick = () => { if (t.active && $('#hrmsnew').dataset.sure !== '1') { $('#hrmsnew').dataset.sure = '1'; $('#hrmsnew').textContent = 'Press again – the old key stops working'; return; } hrms('new'); };
+    const rv = $('#hrmsrv'); if (rv) rv.onclick = () => { if (rv.dataset.sure !== '1') { rv.dataset.sure = '1'; rv.textContent = 'Press again to disconnect'; return; } hrms('revoke'); };
+  }).catch(e => { const el = $('#hrms'); if (el) el.innerHTML = `<span class="mut">${E(e.message)}</span>`; });
+  hrms('status');
 }
 
 /* ---------------- Requests (HR & Administration) ----------------
