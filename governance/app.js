@@ -536,7 +536,7 @@ function vChanges() {
   const qmap = Object.fromEntries(S.qs.map(q => [q.id, q]));
   $('#main').innerHTML = `<h1>Changes</h1><p class="mut">Everything that changed, in one place: documents rewritten from answers or requests, projects for management, and the latest answers.</p>
     <div class="kpis"><div class="kpi"><b>${Object.keys(S.ans).length}</b><span class="mut small">answers</span></div><div class="kpi"><b>${live.length}</b><span class="mut small">documents changed live</span></div><div class="kpi"><b>${S.projects.length}</b><span class="mut small">projects</span></div></div>
-    <h2>Projects for management</h2><p class="small mut">Drafted when a department answers “Partly” or “Not done yet”. Grouped by department; “similar” marks drafts that look like the same piece of work – open both and keep one.</p>
+    ${packCard()}<h2>Projects for management</h2><p class="small mut">Drafted when a department answers “Partly” or “Not done yet”. Grouped by department; “similar” marks drafts that look like the same piece of work – open both and keep one.</p>
     <div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:8px"><input id="pjq" placeholder="Search projects" style="flex:1;min-width:200px" value="${E(S.pjq || '')}"><select id="pjs" style="max-width:220px"><option value="">Any status</option>${[...new Set(S.projects.map(p => p.status))].map(st => `<option${S.pjs === st ? ' selected' : ''}>${E(st)}</option>`).join('')}</select></div>
     <div id="pjl">${projectList()}</div>
     <h2>Documents changed live</h2><div class="card list" style="padding:6px 14px">${live.map(d => `<a class="it" href="#documents/${E(d.id)}"><span class="id">${E(d.id)}</span><span style="flex:1">${E(d.t)}</span><span class="tag live">v1.${d.v - 1}</span><span class="mut small">${when(d.u)}</span></a>`).join('') || '<div class="empty">No document has been changed yet.</div>'}</div>
@@ -545,6 +545,17 @@ function vChanges() {
   wirePj();
   $('#pjq').oninput = e => { S.pjq = e.target.value; $('#pjl').innerHTML = projectList(); wirePj(); };
   $('#pjs').onchange = e => { S.pjs = e.target.value; $('#pjl').innerHTML = projectList(); wirePj(); };
+}
+/* Pack check (24-Dec-2026): after each daily run, did everything built from the documents follow the changes – books, role books, charts,
+   Know your role / HRMS, org chart, universe, trainings, read-and-sign packs? Written by the pipeline (pack/impact.py) into meta.pack_report. */
+function packCard() {
+  const r = S.meta.pack_report; if (!r || !Array.isArray(r.checks)) return '';
+  const ok = r.checks.filter(c => c.status === 'ok').length, all = ok === r.checks.length;
+  return `<h2>Pack check <span class="tag ${all ? 'ok' : 'warn'}">${E(r.status)}</span></h2>
+    <p class="small mut">Checked ${E(when(r.built))}${r.since ? ' against the check of ' + E(when(r.since)) : ''}: ${r.n_changed || 0} document(s) changed${(r.added || []).length ? ', ' + r.added.length + ' added' : ''}${(r.removed || []).length ? ', ' + r.removed.length + ' retired' : ''}. Everything built from the documents is checked – ${ok} of ${r.checks.length} areas are in step${all ? '.' : '; the rest catch up as shown.'}</p>
+    <div class="card list" style="padding:6px 14px">${r.checks.map(c => `<details class="it" style="display:block"><summary style="display:flex;gap:8px;align-items:center;cursor:pointer"><span aria-hidden="true">${c.status === 'ok' ? '✅' : '🔄'}</span><b style="flex:1">${E(c.name)}</b><span class="small mut">${c.status === 'ok' ? 'in step' : 'catching up' + (c.when ? ' – ' + E(c.when) : '')}</span></summary>
+      <p class="small" style="margin:6px 0">${E(c.summary)}</p>${(c.items || []).length ? `<ul class="small" style="margin:0 0 6px">${c.items.map(x => `<li>${E(x)}</li>`).join('')}</ul>${c.n > c.items.length ? `<p class="small mut">+${c.n - c.items.length} more</p>` : ''}` : ''}</details>`).join('')}</div>
+    ${(r.changed || []).length ? `<details class="small" style="margin:6px 0 14px"><summary>Documents changed since the last check (${r.n_changed})</summary>${r.changed.map(([i, t]) => `<a href="#documents/${E(i)}">${E(i)}</a> ${E(t)}`).join('<br>')}</details>` : ''}`;
 }
 /* Projects grouped by department (of the document or question they came from), with a "similar" hint for likely duplicates. */
 const PJ_STOP = new Set('implementation implement establishment establish formalization formalisation formalize formalise standardization standardisation standardize alignment align project projects framework the and of for with to in a an process policy plan programme program rollout deployment finalization finalisation adoption harmonization regularization across all'.split(' '));
