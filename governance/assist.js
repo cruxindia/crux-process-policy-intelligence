@@ -150,7 +150,7 @@ async function vReview() {
   $('#main').innerHTML = '<div class="loading">Loading…</div>';
   try { await reviewStatus(true); } catch (e) { $('#main').innerHTML = `<div class="card empty">${E(e.message)}</div>`; return; }
   const depts = (S.meta.depts || []).filter(([k]) => canDept(k));
-  for (const [k, l] of [...depts]) if (S.docs.some(d => (d.x || []).includes(k) && !canDept(d.d))) depts.push(['x:' + k, l + ' – agreements, letters & forms elsewhere']);
+  for (const [k, l] of [...depts]) { const xs = S.docs.filter(d => (d.x || []).includes(k) && !canDept(d.d)); if (xs.length) depts.push(['x:' + k, l + xLabel(xs)]); }
   if (!S.rdept || !depts.some(([k]) => k === S.rdept)) S.rdept = (depts[0] || [])[0];
   const filt = S.rfilt || 'todo';
   const mine = queueOf(S.rdept);
@@ -176,7 +176,9 @@ function raciOf(d) {
   return null;
 }
 const queueOf = k => String(k || '').startsWith('x:') ? S.docs.filter(d => (d.x || []).includes(k.slice(2)) && !canDept(d.d)) : S.docs.filter(d => d.d === k);
-const qName = k => String(k || '').startsWith('x:') ? deptName(k.slice(2)) + ' – agreements, letters & forms elsewhere' : deptName(k);
+/* Cross-department queues: documents another department owns but sends to you – agreements and forms for Legal, and since 24-Dec-2026 the position charters of your roles (KRA review). */
+const xLabel = xs => xs.every(d => /^PC-/.test(d.id)) ? ' – position charters of your roles (KRAs)' : xs.some(d => /^PC-/.test(d.id)) ? ' – shared with you, incl. your roles’ KRAs' : ' – agreements, letters & forms elsewhere';
+const qName = k => String(k || '').startsWith('x:') ? deptName(k.slice(2)) + xLabel(queueOf(k)) : deptName(k);
 async function vReviewDoc(id) {
   document.body.classList.add('wide');
   $('#main').innerHTML = '<div class="loading">Loading ' + E(id) + '…</div>';
