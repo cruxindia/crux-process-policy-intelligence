@@ -88,3 +88,41 @@
  .orgc .panel.open{display:block}.orgc .panel .x{display:inline-block!important}.orgc .canvas{max-height:none}.orgc .two{grid-template-columns:1fr}}
 .orgc .panel .x{display:none;float:right;border:0;background:#eef2fa;border-radius:999px;padding:4px 10px;cursor:pointer}
 @media print{.orgc .bar,.orgc .tabsx,.orgc .panel{display:none}.orgc .canvas{max-height:none;overflow:visible;border:0}}
+
+/* designation × department views (24-Dec-2026) */
+.orgc .card .dg{display:block;font-size:10px;color:#5b6478;margin-top:1px;line-height:1.25}
+.orgc .lead{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:4px 0 8px}
+.orgc .lead .lc{background:#fff;border:1px solid #d9dee8;border-top:4px solid var(--dc,#1f3b73);border-radius:10px;padding:8px 12px;cursor:pointer;min-width:150px}
+.orgc .lead .lc b{display:block;font-size:13px}.orgc .lead .lc span{font-size:12px;color:#5b6478}
+.orgc .lead .ar{color:#8a93a6;font-size:18px}
+.orgc .leadrow{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin:0 0 8px}
+.orgc .k{display:inline-block;font-size:10px;text-transform:uppercase;letter-spacing:.04em;color:#5b6478;margin-right:6px;font-weight:600}
+.orgc .dgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px;margin-top:8px}
+.orgc .dcard{background:#fff;border:1px solid #d9dee8;border-left:5px solid var(--dc,#1f3b73);border-radius:10px;padding:10px 12px}
+.orgc .dcard.on{box-shadow:0 0 0 2px var(--dc,#1f3b73)}
+.orgc .dcard .dh{cursor:pointer;display:flex;flex-direction:column;gap:2px;margin-bottom:6px}
+.orgc .dcard .dh b{font-size:14px;color:#14213d}
+.orgc .hd,.orgc .unit{font-size:12.5px;margin:3px 0}
+.orgc .hd .act{font-size:12px;color:#7a5b00;margin-top:2px}
+.orgc .ladder{margin-top:6px;border-top:1px dashed #e2e6ee;padding-top:6px}
+.orgc .lv{display:flex;gap:6px;align-items:flex-start;margin:3px 0}
+.orgc .lv .ln{flex:0 0 108px;font-size:11px;color:#5b6478;cursor:pointer;padding-top:4px;line-height:1.2}
+.orgc .lv .ln:hover{color:#1f3b73;text-decoration:underline}
+.orgc .lv .ps{display:flex;flex-wrap:wrap;gap:3px;min-width:0}
+.orgc .chip.gx{border-color:#f0b4bd}.orgc .chip.on{background:#1f3b73;color:#fff}.orgc .chip.on .n{color:#dbe4ff}
+.orgc .mxw{overflow:auto;max-height:72vh;border:1px solid #e2e6ee;border-radius:8px;background:#fff}
+.orgc table.mx{border-collapse:separate;border-spacing:0;font-size:12px;min-width:1400px}
+.orgc table.mx th,.orgc table.mx td{border-bottom:1px solid #eef1f6;border-right:1px solid #f3f5f9;padding:5px;vertical-align:top}
+.orgc table.mx thead th{position:sticky;top:0;background:#f7f8fb;z-index:2;border-top:3px solid var(--dc,#1f3b73);cursor:pointer;min-width:120px;font-weight:600;text-align:left}
+.orgc table.mx .c0{position:sticky;left:0;background:#f7f8fb;z-index:1;min-width:150px;cursor:pointer;text-align:left}
+.orgc table.mx thead .c0{z-index:3}
+.orgc table.mx .c0 b{display:block}
+.orgc table.mx td .chip{display:flex;margin:0 0 3px}
+.orgc table.pp tbody tr{cursor:pointer}.orgc table.pp tbody tr:hover{background:#f5f8ff}
+@media (max-width:700px){.orgc .lv .ln{flex-basis:84px}.orgc .dgrid{grid-template-columns:1fr}}
+.orgc .dcard{min-width:0;overflow:hidden}
+.orgc .lv .ps .chip,.orgc table.mx td .chip{max-width:100%;min-width:0;white-space:normal;flex-wrap:wrap;text-align:left}
+.orgc .dcard .dh b{text-transform:none;letter-spacing:0}
+.orgc .kv{grid-template-columns:minmax(84px,110px) minmax(0,1fr)}
+.orgc .kv dd,.orgc .kv dt{min-width:0;overflow-wrap:anywhere}
+.orgc .panel .ptabs{flex-wrap:wrap}

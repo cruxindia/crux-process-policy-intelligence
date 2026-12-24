@@ -2,10 +2,13 @@
    The model comes from gq_org_get: built by the pipeline (gem/org/build_org.py) from the controlled documents (charters, CON-002, process maps,
    RACI tables), Shantanu's dated statements, the company profile and – as a labelled reference – the Oct-2026 organisation chart.
    Every reporting line shows its evidence; proposals are dashed and say why. HODs comment or ask for changes on any chair.
+   Structure (24-Dec-2026, on Shantanu's correction): a position is a DESIGNATION in a DEPARTMENT (× territory). A person holds a designation and can head
+   several departments; duties follow the department, never a person's designation. Views: Structure (departments with their designations),
+   Departments × designations, People, Reporting lines, Places, Analyse, Oct-2026 vs now, Loose ends.
    Uses the globals of app.js (S, $, E, rpc, toast, when). Nothing company-internal is stored in this public file. */
 window.ORGCHART = (() => {
   'use strict';
-  const O = { m: null, sel: null, tab: 'chart', ptab: 'overview', lens: 'line', col: null, zoom: 1, loaded: 0, gf: 'open', rv: 'comment' };
+  const O = { m: null, sel: null, tab: 'structure', pf: 'all', ptab: 'overview', lens: 'line', col: null, zoom: 1, loaded: 0, gf: 'open', rv: 'comment' };
   const PAL = ['#1f3b73', '#2f62c9', '#13827a', '#7a4fb5', '#b7791f', '#c8102e', '#1d7a4a', '#0e7490', '#9d174d', '#4d7c0f', '#7c2d12', '#334155', '#6d28d9', '#0f766e', '#92400e', '#5b6478', '#a8322d'];
   const C = id => O.m.chairs[id];
   const T = id => (S.dmap[id] || {}).t || id;
@@ -35,6 +38,10 @@ window.ORGCHART = (() => {
     return { need, st, done: st.filter(x => x === 'ok').length, ch: st.includes('ch') };
   }
   const pnames = c => (c.incumbents || []).map(i => i.name);
+  const dept = id => (O.m.departments || []).find(d => d.id === id);
+  const lvl = n => (O.m.designations || []).find(l => l.level === n);
+  const isSel = id => !!id && (!!O.m.chairs[id] || !!dept(id) || /^L:\d+$/.test(id));
+  const dg = c => `${E(c.designation || '')}${(c.departments || []).length ? ' · ' + (c.departments || []).map(d => E(dname(d))).join(' + ') : ''}`;
   const loadOf = c => (c.raci || {}).AR + (c.raci || {}).R || 0;
   const desc = id => (C(id).children || []).reduce((n, k) => n + 1 + desc(k), 0);
 
@@ -44,14 +51,15 @@ window.ORGCHART = (() => {
     $('#main').innerHTML = '<div class="loading">Loading the org chart…</div>';
     try { await load(); } catch (e) { $('#main').innerHTML = `<div class="card empty">${E(e.message)}</div>`; return; }
     if (tab) O.tab = tab;
-    if (sel && O.m.chairs[sel]) O.sel = sel;
+    if (tab === 'depts') O.tab = 'structure';
+    if (sel && isSel(sel)) O.sel = sel;
     const st = O.m.stats || {}, nOpen = (O.m.findings || []).filter(open).length;
     $('#main').innerHTML = `<div class="orgc"><h1>Org chart</h1>
-      <p class="sub">Built from the controlled documents on ${E(when(O.m.built))}. ${st.chairs} chairs · ${st.with_charter} with a position charter · ${st.stated_lines} reporting lines stated in a document or by Shantanu, ${st.proposed_lines} proposed for review. Tap a chair to see everything about it, then comment or ask for a change.</p>
-      <div class="tabsx">${[['chart', 'Chart'], ['depts', 'Departments'], ['places', 'Places'], ['analyse', 'Analyse'], ['compare', 'Oct-2026 vs now'], ['gaps', `Loose ends (${nOpen})`]].map(([k, l]) => `<button data-tab="${k}" class="${k === O.tab ? 'on' : ''}">${E(l)}</button>`).join('')}</div>
+      <p class="sub">Every position is a <b>designation</b> in a <b>department</b> (plus a territory for field roles); one person can head more than one department. ${(O.m.departments || []).length} departments · ${(O.m.designations || []).filter(l => l.chairs.length).length} designation levels · ${st.chairs} positions (${st.with_charter} with a position charter) · ${(O.m.people || []).length} people named. Built from the controlled documents on ${E(when(O.m.built))}. Tap a department, designation, position or person to drill down, then comment or ask for a change.</p>
+      <div class="tabsx">${[['structure', 'Structure'], ['matrix', 'Departments × designations'], ['people', 'People'], ['chart', 'Reporting lines'], ['places', 'Places'], ['analyse', 'Analyse'], ['compare', 'Oct-2026 vs now'], ['gaps', `Loose ends (${nOpen})`]].map(([k, l]) => `<button data-tab="${k}" class="${k === O.tab ? 'on' : ''}">${E(l)}</button>`).join('')}</div>
       <div id="ocv"></div></div>`;
     $('#main').querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { O.tab = b.dataset.tab; history.replaceState(null, '', '#org/' + O.tab + (O.sel ? '/' + O.sel : '')); view(); });
-    ({ chart: vChart, depts: vDepts, places: vPlaces, analyse: vAnalyse, compare: vCompare, gaps: vGaps }[O.tab] || vChart)();
+    ({ structure: vStructure, matrix: vMatrix, people: vPeople, chart: vChart, depts: vStructure, places: vPlaces, analyse: vAnalyse, compare: vCompare, gaps: vGaps }[O.tab] || vStructure)();
   }
   const withPanel = left => `<div class="body${O.sel ? '' : ' np'}"><div>${left}</div><aside class="panel${O.sel ? ' open' : ''}" id="ocp"></aside></div>`;
 
@@ -85,7 +93,7 @@ window.ORGCHART = (() => {
     const bd = [c.kras && c.kras.length ? `<span class="${k && k.done === k.need.length ? 'ok' : 'w'}" title="Key result areas – ${k ? k.done + ' of ' + k.need.length + ' department reviews done' : ''}">KRA ${c.kras.length}</span>` : '',
       loadOf(c) ? `<span title="Processes this chair runs (A/R or R)">A/R ${loadOf(c)}</span>` : '', g ? `<span class="g" title="Open loose ends">! ${g}</span>` : '', rv ? `<span title="Review comments">💬 ${rv}</span>` : ''].join('');
     return `<div class="card${cls}" style="--dc:${dcol(c.dept)}" data-c="${E(c.id)}" title="${E(c.title + (p.length ? ' – ' + p.join(', ') : ''))}">${heat(c)}<span class="id">${E(c.charter || (c.kind === 'external' ? 'external' : c.kind === 'body' ? 'Board' : 'no charter'))}</span>
-      <span class="t">${E(c.title)}</span><span class="p">${p.length ? E(p[0]) + (p.length > 1 ? ` +${p.length - 1}` : '') : c.kind === 'external' ? 'Partner firms' : '<i>not named</i>'}</span><div class="bd">${bd}</div>
+      <span class="t">${E(c.title)}</span><span class="dg">${dg(c)}</span><span class="p">${p.length ? E(p[0]) + (p.length > 1 ? ` +${p.length - 1}` : '') : c.kind === 'external' ? 'Partner firms' : '<i>not named</i>'}</span><div class="bd">${bd}</div>
       ${nk ? `<button class="tg" data-t="${E(c.id)}" title="${O.col.has(c.id) ? 'Show' : 'Hide'} the ${desc(c.id)} chairs below">${O.col.has(c.id) ? '+' : '–'}</button>` : ''}</div>`;
   }
   function li(id) {
@@ -115,14 +123,18 @@ window.ORGCHART = (() => {
     O.sel = id; if (!['overview', 'work', 'kra', 'docs', 'oct', 'gaps', 'review'].includes(O.ptab)) O.ptab = 'overview';
     history.replaceState(null, '', '#org/' + O.tab + '/' + id);
     document.querySelectorAll('.orgc .card.sel').forEach(x => x.classList.remove('sel'));
+    document.querySelectorAll('.orgc .chip.on, .orgc .dcard.on').forEach(x => x.classList.remove('on'));
     const el = document.querySelector(`.orgc .card[data-c="${CSS.escape(id)}"]`); if (el) el.classList.add('sel');
+    document.querySelectorAll(`.orgc .chip[data-sel="${CSS.escape(id)}"]`).forEach(x => x.classList.add('on'));
     panel();
   }
 
   /* ---------- drill-down panel ---------- */
   function panel() {
     const P = $('#ocp'); if (!P) return;
-    const B = P.closest('.body'); if (B) B.classList.toggle('np', !(O.sel && O.m.chairs[O.sel]));
+    const B = P.closest('.body'); if (B) B.classList.toggle('np', !isSel(O.sel));
+    if (O.sel && dept(O.sel)) return pDept(P, dept(O.sel), B);
+    if (O.sel && /^L:\d+$/.test(O.sel)) return pLevel(P, +O.sel.slice(2), B);
     if (!O.sel || !O.m.chairs[O.sel]) { P.classList.remove('open'); P.innerHTML = '<div class="empty">Tap a chair to see its reporting line and evidence, the people in it, the processes it runs, its KRAs and documents, what the Oct-2026 chart said, its loose ends and the review comments.</div>'; return; }
     const c = C(O.sel), g = O.fBy[c.id] || [], rv = O.rvBy[c.id] || [], oct = c.oct || [];
     P.classList.add('open');
@@ -134,14 +146,19 @@ window.ORGCHART = (() => {
     $('#ocpx').onclick = () => { O.sel = null; P.classList.remove('open'); if (B) B.classList.add('np'); document.querySelectorAll('.orgc .card.sel').forEach(x => x.classList.remove('sel')); history.replaceState(null, '', '#org/' + O.tab); };
     ({ overview: pOverview, work: pWork, kra: pKra, docs: pDocs, oct: pOct, gaps: pGaps, review: pReview }[O.ptab] || pOverview)(c, $('#ocpb'));
   }
-  const chairLink = id => O.m.chairs[id] ? `<a href="javascript:void 0" data-sel="${E(id)}">${E(C(id).title)}</a>` : E(id);
-  const bindSel = el => el.querySelectorAll('[data-sel]').forEach(a => a.onclick = () => { if (O.tab === 'chart') { let p = O.parent[a.dataset.sel]; while (p) { O.col.delete(p); p = O.parent[p]; } drawTree(); focusCard(a.dataset.sel); } select(a.dataset.sel); });
+  const chairLink = id => O.m.chairs[id] ? `<a href="javascript:void 0" data-sel="${E(id)}">${E(C(id).title)}</a>` : dept(id) ? `<a href="javascript:void 0" data-sel="${E(id)}">${E(dept(id).name)}</a>` : E(id);
+  const headOf = h => { const [d, u] = String(h).split(':'), D = dept(d); return D ? (u ? `${E(((D.units || []).find(x => x.id === h) || {}).name || u)} (${chairLink(d)})` : chairLink(d)) : E(h); };
+  const bindSel = el => el.querySelectorAll('[data-sel]').forEach(a => a.onclick = e => { if (e) e.stopPropagation(); if (O.tab === 'chart' && O.m.chairs[a.dataset.sel]) { let p = O.parent[a.dataset.sel]; while (p) { O.col.delete(p); p = O.parent[p]; } drawTree(); focusCard(a.dataset.sel); } select(a.dataset.sel); });
   const srcTag = i => i.src === 'stated' ? `<span class="tag ok">stated ${E(i.as_of || '')}</span>` : i.src === 'company profile' ? '<span class="tag ok">company profile</span>' : `<span class="tag w">Oct-2026 chart – confirm</span>`;
   function pOverview(c, el) {
     const k = kra(c.id), kk = (O.m.kra || {})[c.charter || ''] || {};
-    el.innerHTML = `<dl class="kv"><dt>Reports to</dt><dd>${c.parent ? chairLink(c.parent) + (c.line === 'proposed' ? ' <span class="tag w">proposed</span>' : '') : 'Top of the company'}</dd>
+    el.innerHTML = `<dl class="kv"><dt>Designation</dt><dd><a href="javascript:void 0" data-sel="L:${c.level}">${E(c.designation || '–')}</a> <span class="mut small">· level ${c.level < 99 ? c.level + ' – ' + E(c.level_name || '') : 'external'}</span>${c.alt_designation ? ` <span class="tag m">or ${E(c.alt_designation)}</span>` : ''}</dd>
+        <dt>Department</dt><dd>${(c.departments || []).map(chairLink).join(' + ') || '–'}${c.unit ? ` <span class="mut small">· unit ${E(c.unit)}</span>` : ''}</dd>
+        ${(c.heads || []).length ? `<dt>Heads</dt><dd>${c.heads.map(headOf).join(' · ')}</dd>` : ''}
+        ${(c.postings || []).length ? `<dt>Postings</dt><dd>${c.postings.map(x => `${E(x.place)}: ${x.name ? E(x.name) + ' ' + srcTag(x) : '<span class="tag r">vacant</span>'}`).join('<br>')}</dd>` : ''}
+        <dt>Reports to</dt><dd>${c.parent ? chairLink(c.parent) + (c.line === 'proposed' ? ' <span class="tag w">proposed</span>' : '') : 'Top of the company'}</dd>
         <dt>Direct reports</dt><dd>${(c.children || []).map(chairLink).join(' · ') || 'None'}</dd>
-        <dt>People</dt><dd>${(c.incumbents || []).map(i => `${E(i.name)} ${srcTag(i)}${i.status === 'acting' || i.status === 'interim' ? ` <span class="tag m">${E(i.status)}</span>` : ''}`).join('<br>') || (c.kind === 'external' ? 'Partner firms under a Business Associate Agreement' : '<span class="tag r">not named in any source</span>')}</dd>
+        <dt>People</dt><dd>${(c.incumbents || []).map(i => `${E(i.name)}${i.posting ? ' <span class="mut small">– ' + E(i.posting) + '</span>' : ''}${i.title ? ' <span class="mut small">(' + E(i.title) + ')</span>' : ''} ${srcTag(i)}${i.status === 'acting' || i.status === 'interim' ? ` <span class="tag m">${E(i.status)}</span>` : ''}`).join('<br>') || (c.kind === 'external' ? 'Partner firms under a Business Associate Agreement' : '<span class="tag r">not named in any source</span>')}</dd>
         <dt>Reviewed by</dt><dd>${E(deptName(c.review_dept))}${k ? ` · KRAs: ${k.need.map((d, i) => `<span class="tag ${k.st[i] === 'ok' ? 'ok' : k.st[i] === 'ch' ? 'r' : 'w'}">${E(deptName(d))} ${k.st[i] === 'ok' ? '✓' : k.st[i] === 'ch' ? 'changes' : 'to review'}</span>`).join('')}` : ''}</dd>
         ${c.book ? `<dt>Role book</dt><dd><a href="#books/${E(c.book)}">Read the role book</a></dd>` : ''}
         ${c.training ? `<dt>Joining</dt><dd>${(c.sign_docs || []).length} documents to sign · training: ${E(c.training)}</dd>` : ''}</dl>
@@ -224,7 +241,96 @@ window.ORGCHART = (() => {
     bindRv(b, node, () => view());
   }
 
-  /* ---------- departments ---------- */
+
+  /* ---------- structure: departments with the designations inside them ---------- */
+  const who = id => { const c = C(id); if (!c) return ''; const p = pnames(c); return p.length ? E(p[0]) + (p.length > 1 ? ` +${p.length - 1}` : '') : c.kind === 'external' ? 'partner firms' : '<i>no holder</i>'; };
+  const chip = id => `<span class="chip${(O.fBy[id] || []).some(open) ? ' gx' : ''}${O.sel === id ? ' on' : ''}" data-sel="${E(id)}" title="${E(C(id).title)} – ${E(C(id).designation)}">${E(C(id).title)}<span class="n">${who(id)}</span></span>`;
+  function headLine(d) {
+    const h = d.head && C(d.head);
+    const main = h ? `${chairLink(d.head)} – ${d.head_person ? E(d.head_person) : '<span class="tag r">no holder</span>'}` : '<span class="mut">units below</span>';
+    const act = d.acting ? `<div class="act">Run by ${chairLink(d.acting.chair)}${d.acting.person ? ' – ' + E(d.acting.person) : ''} <span class="tag ${d.acting.src === 'stated' ? 'ok' : 'm'}">${d.acting.src === 'stated' ? 'stated ' + E(d.acting.as_of || '') : 'by charter'}</span></div>` : '';
+    return `<div class="hd"><span class="k">Head</span> ${main}${act}</div>`;
+  }
+  function deptCard(d) {
+    const ppl = new Set(d.chairs.flatMap(i => pnames(C(i)))).size, gx = d.chairs.reduce((n, i) => n + (O.fBy[i] || []).filter(open).length, 0);
+    return `<div class="dcard${O.sel === d.id ? ' on' : ''}" style="--dc:${dcol(d.id)}"><div class="dh" data-sel="${E(d.id)}"><b>${E(d.name)}</b><span class="mut small">${E(d.id)} · ${d.chairs.length} position${d.chairs.length === 1 ? '' : 's'} · ${ppl} people${gx ? ` · <span style="color:#c8102e">${gx} open</span>` : ''}</span></div>
+      ${headLine(d)}
+      ${(d.units || []).map(u => `<div class="unit"><span class="k">Unit</span> <b>${E(u.name)}</b> – ${chairLink(u.head)}${u.head_person ? ' – ' + E(u.head_person) : ''}</div>`).join('')}
+      <div class="ladder">${(d.ladder || []).map(l => `<div class="lv"><span class="ln" data-sel="L:${l.level}" title="Designation level ${l.level}">${E(l.name)}</span><span class="ps">${l.chairs.map(chip).join('')}</span></div>`).join('')}</div></div>`;
+  }
+  function vStructure() {
+    const D = O.m.departments || [], top = ['BOARD', 'PC-001', 'PC-002'].filter(i => C(i));
+    const offices = Object.values(O.m.chairs).filter(c => c.level >= 3 && c.level <= 7 && (c.heads || []).length).sort((a, b) => a.level - b.level || a.title.localeCompare(b.title));
+    $('#ocv').innerHTML = withPanel(`<div class="lead">${top.map(i => `<div class="lc" data-sel="${E(i)}" style="--dc:${dcol(C(i).dept)}"><b>${E(C(i).title)}</b><span>${who(i)}</span></div>`).join('<span class="ar">→</span>')}</div>
+      <div class="leadrow"><span class="k">Department heads</span>${offices.map(c => `<span class="chip" data-sel="${E(c.id)}">${E(c.title)}<span class="n">${who(c.id)} · heads ${(c.heads || []).length}</span></span>`).join('')}</div>
+      <div class="note">${E(O.m.ladder_rule || '')}</div>
+      <div class="dgrid">${D.map(deptCard).join('')}</div>`);
+    bindSel($('#ocv')); panel();
+  }
+  /* ---------- departments × designations ---------- */
+  function vMatrix() {
+    const D = O.m.departments || [], L = (O.m.designations || []).filter(l => l.chairs.length);
+    $('#ocv').innerHTML = withPanel(`<p class="small mut">Rows are designation levels, columns are departments. A position in two departments shows in both columns. Tap a heading or a position.</p>
+      <div class="mxw"><table class="mx"><thead><tr><th class="c0">Designation level</th>${D.map(d => `<th data-sel="${E(d.id)}" style="--dc:${dcol(d.id)}">${E(d.name)}</th>`).join('')}</tr></thead>
+      <tbody>${L.map(l => `<tr><th class="c0" data-sel="L:${l.level}"><b>${E(l.name)}</b><span class="mut small">L${l.level}</span></th>${D.map(d => { const cs = l.chairs.filter(i => (C(i).departments || [C(i).dept]).includes(d.id)); return `<td>${cs.map(chip).join('')}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>`);
+    bindSel($('#ocv')); panel();
+  }
+  /* ---------- people ---------- */
+  function vPeople() {
+    const all = O.m.people || [], f = O.pf, L = all.filter(p => f === 'all' || (f === 'ok' ? p.confirmed : !p.confirmed));
+    $('#ocv').innerHTML = withPanel(`<div class="bar">${[['all', `All (${all.length})`], ['ok', `Stated by Shantanu / company profile (${all.filter(p => p.confirmed).length})`], ['tc', `From the Oct-2026 chart – to confirm (${all.filter(p => !p.confirmed).length})`]].map(([k, l]) => `<button class="b${k === f ? ' on' : ''}" data-pf="${k}" style="${k === f ? 'background:#1f3b73;color:#fff' : ''}">${E(l)}</button>`).join('')}</div>
+      <div class="note">A person's designation stays with the person when they move departments (e.g. AVP: Operations → Business Excellence → + HR). Names from the Oct-2026 chart are shown for HR to confirm – tap the position and use Review → “Looks right”.</div>
+      <table class="t pp"><thead><tr><th>Person</th><th>Designation</th><th>Department(s)</th><th>Heads / runs</th><th>Position · posting</th><th>Reports to</th><th>Source</th></tr></thead><tbody>
+      ${L.map(p => { const c0 = C(p.positions[0]); return `<tr data-sel="${E(p.positions[0])}"><td><b>${E(p.name)}</b></td><td>${E(p.designation)}</td>
+        <td>${[...new Set(p.positions.flatMap(i => (C(i).departments || []).map(d => { const u = C(i).unit && ((dept(d) || {}).units || []).find(x => x.id === d + ':' + C(i).unit); return u ? u.name : dname(d); })))].map(E).join(', ')}</td>
+        <td>${[...p.heads.map(headOf), ...p.runs.map(d => 'runs ' + chairLink(d))].join('<br>') || '–'}</td>
+        <td>${p.positions.map(i => E(C(i).title)).join('<br>')}${p.postings.length ? '<br><span class="mut small">' + p.postings.map(E).join('<br>') + '</span>' : ''}</td>
+        <td>${E((p.reports_to || []).join(', ') || '–')}</td><td>${p.confirmed ? '<span class="tag ok">stated</span>' : '<span class="tag w">Oct-2026 – confirm</span>'}</td></tr>`; }).join('')}</tbody></table>`);
+    $('#ocv').querySelectorAll('[data-pf]').forEach(b => b.onclick = () => { O.pf = b.dataset.pf; vPeople(); });
+    $('#ocv').querySelectorAll('tr[data-sel]').forEach(r => r.onclick = e => { if (e.target.closest('a')) return; select(r.dataset.sel); });
+    bindSel($('#ocv')); panel();
+  }
+  /* ---------- department and designation panels ---------- */
+  function pShell(P, B, tag, title, tabs, cur) {
+    P.classList.add('open');
+    P.innerHTML = `<div class="ph"><button class="x" id="ocpx">Close</button>${tag}<h2>${title}</h2><div class="ptabs">${tabs.map(([k, l, n]) => `<button data-q="${k}" class="${k === cur ? 'on' : ''}">${E(l)}${n ? `<span class="n">${n}</span>` : ''}</button>`).join('')}</div></div><div class="pb" id="ocpb"></div>`;
+    $('#ocpx').onclick = () => { O.sel = null; P.classList.remove('open'); if (B) B.classList.add('np'); document.querySelectorAll('.orgc .on[data-sel],.orgc .card.sel').forEach(x => x.classList.remove('on', 'sel')); history.replaceState(null, '', '#org/' + O.tab); };
+    return $('#ocpb');
+  }
+  function pDept(P, d, B) {
+    const F = (O.m.findings || []).filter(f => (f.chairs || []).some(i => d.chairs.includes(i)) || (f.docs || []).includes(d.id)), rv = O.rvBy[d.id] || [];
+    O.dtab = ['ov', 'docs', 'gaps', 'review'].includes(O.dtab) ? O.dtab : 'ov';
+    const el = pShell(P, B, `<span class="tag" style="background:${dcol(d.id)};color:#fff">Department</span><a class="tag" href="#documents/${E(d.id)}">${E(d.id)}</a>`, E(d.name),
+      [['ov', 'Overview'], ['docs', 'Documents'], ['gaps', 'Loose ends', F.filter(open).length], ['review', 'Review', rv.length]], O.dtab);
+    P.querySelectorAll('[data-q]').forEach(b => b.onclick = () => { O.dtab = b.dataset.q; panel(); });
+    if (O.dtab === 'ov') {
+      el.innerHTML = `${headLine(d)}${d.lead ? `<div class="hd"><span class="k">Leads day to day</span> ${chairLink(d.lead)} – ${who(d.lead)}</div>` : ''}
+        ${(d.units || []).map(u => `<div class="unit"><span class="k">Unit</span> <b>${E(u.name)}</b> – ${chairLink(u.head)}${u.head_person ? ' – ' + E(u.head_person) : ''}<br><span class="small">${u.chairs.map(chairLink).join(' · ')}</span></div>`).join('')}
+        ${d.note ? `<div class="note">${E(d.note)}</div>` : ''}${d.acting ? `<div class="note">${E(d.acting.note)}</div>` : ''}
+        <div class="grp">Designations in this department</div>
+        ${(d.ladder || []).map(l => `<div class="li"><span class="rl" title="level">${l.level < 99 ? 'L' + l.level : 'ext'}</span><span><b>${E(l.name)}</b><br>${l.chairs.map(i => `${chairLink(i)} <span class="mut small">${who(i)}</span>`).join('<br>')}</span></div>`).join('')}
+        <div class="grp">Reviewed by</div><p class="small">${E(deptName(d.review_dept))}</p>`;
+    } else if (O.dtab === 'docs') {
+      const n = d.docs || {};
+      el.innerHTML = `<p class="small">${Object.entries(n).filter(([, v]) => v).map(([k, v]) => `${v} ${E(k)}`).join(' · ') || 'No documents listed.'}</p>
+        <p><a href="#documents/${E(d.id)}">Open the department charter</a> · <a href="#books/dept_${E(d.id)}">Read the department book</a></p>`;
+    } else if (O.dtab === 'gaps') {
+      el.innerHTML = F.length ? F.map(findHtml).join('') : '<p class="mut">No loose ends for this department.</p>'; bindRvf(el);
+    } else {
+      el.innerHTML = `<p class="small mut">Is this department right – its head, units and the designations in it?</p>${rvForm(d.id)}<div class="grp">Comments</div>${rvList(d.id)}`;
+      bindRv(el, d.id, () => panel());
+    }
+    bindSel(el);
+  }
+  function pLevel(P, n, B) {
+    const l = lvl(n) || { name: 'Level ' + n, chairs: [], designations: [], oct_grades: [] };
+    const el = pShell(P, B, `<span class="tag">Designation level ${n}</span>`, E(l.name), [['ov', 'Positions', l.chairs.length]], 'ov');
+    el.innerHTML = `<p class="small">Designations at this level: ${(l.designations || []).map(E).join(', ')}.${(l.oct_grades || []).length ? ` Oct-2026 seat grades used: ${l.oct_grades.map(E).join(', ')} (reference only).` : ''}</p>
+      ${l.chairs.map(i => `<div class="li"><span class="d" style="min-width:90px">${E(dname(C(i).dept))}</span><span>${chairLink(i)}<br><span class="mut small">${who(i)}</span></span></div>`).join('') || '<p class="mut">No position at this level.</p>'}`;
+    bindSel(el);
+  }
+
+  /* ---------- departments (older view) ---------- */
   function vDepts() {
     const D = [{ id: 'CH-001', name: 'Board & Corporate Secretariat', title: 'Board of Directors, Chairman, Company Secretary', head: 'PC-001', chairs: Object.keys(O.m.chairs).filter(i => C(i).dept === 'CH-001') }, ...O.m.departments.filter(d => d.id !== 'CH-001')];
     $('#ocv').innerHTML = withPanel(`<div class="grid">${D.map(d => { const ch = d.chairs || [], kr = ch.map(kra).filter(Boolean), g = ch.reduce((n, i) => n + (O.fBy[i] || []).filter(open).length, 0);
