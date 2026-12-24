@@ -243,7 +243,7 @@ window.ORGCHART = (() => {
 
 
   /* ---------- structure: departments with the designations inside them ---------- */
-  const who = id => { const c = C(id); if (!c) return ''; const p = pnames(c); return p.length ? E(p[0]) + (p.length > 1 ? ` +${p.length - 1}` : '') : c.kind === 'external' ? 'partner firms' : '<i>no holder</i>'; };
+  const who = id => { const c = C(id); if (!c) return ''; const p = pnames(c), i0 = (c.incumbents || [])[0] || {}; return p.length ? E(p[0]) + (i0.status === 'to-confirm' ? ' <span class="mut small">(Oct-2026 – to confirm)</span>' : '') + (p.length > 1 ? ` +${p.length - 1}` : '') : c.kind === 'external' ? 'partner firms' : '<i>no holder</i>'; };
   const chip = id => `<span class="chip${(O.fBy[id] || []).some(open) ? ' gx' : ''}${O.sel === id ? ' on' : ''}" data-sel="${E(id)}" title="${E(C(id).title)} – ${E(C(id).designation)}">${E(C(id).title)}<span class="n">${who(id)}</span></span>`;
   function headLine(d) {
     const h = d.head && C(d.head);
