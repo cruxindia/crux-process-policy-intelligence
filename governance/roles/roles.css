@@ -48,7 +48,7 @@ main{max-width:1080px;margin:0 auto;padding:18px 18px 80px}
 .tag.ok{background:#e3f4ea;color:var(--ok)}.tag.warn{background:#fff4d6;color:var(--warn)}.tag.red{background:#fde7ea;color:var(--red)}
 /* role head */
 .head{display:grid;grid-template-columns:1fr auto;gap:14px;align-items:start}
-.facts{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.facts div{background:var(--soft);border-radius:12px;padding:8px 12px;font-size:13px;min-width:92px}.facts b{display:block;font-size:20px;color:var(--navy)}
+.facts{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.facts div{background:#ffffff1a;border:1px solid #ffffff2a;color:#fff;border-radius:12px;padding:8px 12px;font-size:13px;min-width:92px}.facts b{display:block;font-size:20px;color:#fff}
 .kv{display:grid;grid-template-columns:150px 1fr;gap:6px 14px;font-size:14px;margin-top:10px}.kv dt{color:var(--mut)}.kv dd{margin:0}
 /* lists */
 .list a,.list button.it{display:flex;gap:10px;align-items:flex-start;padding:10px 4px;border-top:1px solid var(--line);color:var(--ink);text-decoration:none;width:100%;text-align:left}

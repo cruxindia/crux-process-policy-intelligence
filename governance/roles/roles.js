@@ -269,11 +269,11 @@ function quizDraw() {
     $('#again').onclick = () => quizStart(z.d); return;
   }
   const q = z.Q[z.i];
-  tb.innerHTML = `<div class="card"><div class="row small mut"><span>Question ${z.i + 1} of ${z.Q.length}</span><span class="sp"></span><span>Score ${z.score}</span></div>
+  tb.innerHTML = `<div class="card"><div class="row small mut"><span>Question ${z.i + 1} of ${z.Q.length}</span><span class="sp"></span><span id="qs">Score ${z.score}</span></div>
     <div class="qbar"><i style="width:${100 * z.i / z.Q.length}%"></i></div><div class="q">${E(q.q)}</div>${q.sub ? `<p class="measure" style="margin-top:-4px">“${E(q.sub)}”</p>` : ''}
     <div class="opts">${q.o.map((o, n) => `<button data-n="${n}">${E(o)}</button>`).join('')}</div><div class="why" id="why"></div></div>`;
   $$('.opts button', tb).forEach(b => b.onclick = () => {
-    if (z.done) return; z.done = true; const right = q.o[+b.dataset.n] === q.a; if (right) z.score++;
+    if (z.done) return; z.done = true; const right = q.o[+b.dataset.n] === q.a; if (right) z.score++; $('#qs').textContent = 'Score ' + z.score;
     $$('.opts button', tb).forEach(x => { if (q.o[+x.dataset.n] === q.a) x.classList.add('ok'); else if (x === b) x.classList.add('bad'); });
     $('#why').innerHTML = `${right ? '✅ Right.' : '❌ Not quite.'} ${E(q.why)}<div style="margin-top:10px"><button class="btn sm" id="nx">${z.i + 1 < z.Q.length ? 'Next question' : 'See my score'}</button></div>`;
     $('#nx').onclick = () => { z.i++; z.done = false; quizDraw(); };
