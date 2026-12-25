@@ -129,11 +129,11 @@ async function boot() {
 }
 function noAccess() {
   $('#tabs').innerHTML = '';
-  $('#main').innerHTML = `<div class="card empty"><h1>No department assigned yet</h1><p>Your link works, but no department has been assigned to you in CRUX Policy, so there is nothing to show.</p><p>Please contact Shantanu (AVP – Business Excellence &amp; HR) to have your department added. Nothing else is needed from you.</p></div>`;
+  $('#main').innerHTML = `<div class="card empty"><h1>No department assigned yet</h1><p>Your link works, but no department has been assigned to you in CRUX Policy, so there is nothing to show.</p><p>Please contact Shantanu (Governance Office – Business Excellence) to have your department added. Nothing else is needed from you.</p></div>`;
 }
 function noLink(msg) {
   $('#tabs').innerHTML = '';
-  $('#main').innerHTML = `<div class="card empty"><h1>Open your personal link</h1><p>This page opens from the personal link you were sent (it ends in <code>?k=…</code>).${msg ? '<br><br><span class="mut">' + E(msg) + '</span>' : ''}</p><p class="small mut">Ask the Business Excellence &amp; HR office for a link if you don't have one.</p></div>`;
+  $('#main').innerHTML = `<div class="card empty"><h1>Open your personal link</h1><p>This page opens from the personal link you were sent (it ends in <code>?k=…</code>).${msg ? '<br><br><span class="mut">' + E(msg) + '</span>' : ''}</p><p class="small mut">Ask the Governance Office – Business Excellence for a link if you don't have one.</p></div>`;
 }
 async function poll() {
   if (!S.k || document.hidden || !S.since) return;
