@@ -18,7 +18,8 @@
     ['blockers', 'Blockers & escalation', 'Decision gates, decisions waiting and items blocked'],
     ['deps', 'Dependencies', 'Every documented dependency, plus suggested links that need validation'],
     ['gaps', 'Gaps & orphans', 'Process-integrity analysis: what is disconnected, unowned or undefined']];
-  const DCOL = { board: '#8fb3ff', comms: '#c4a5ff', finance: '#5eead4', hr: '#f9a8d4', ba: '#fcd34d', bd: '#7dd3fc', admin: '#a3e635', ops: '#38bdf8', legal: '#fda4af', tech: '#93c5fd' };
+  const DCOL = { board: '#8fb3ff', comms: '#c4a5ff', finance: '#5eead4', hr: '#f9a8d4', ba: '#fcd34d', bd: '#7dd3fc', admin: '#a3e635', ops: '#38bdf8', legal: '#fda4af', tech: '#93c5fd',
+    be: '#fb923c', pmo: '#a78bfa', coll: '#2dd4bf', cs: '#f472b6', qc: '#facc15', ia: '#f87171' };   // one group per department since 26-Dec-2026
   const RAGC = { red: '#ff4d6d', amber: '#ffb020', green: '#2ee6a6', grey: '#7c8aa5' };
   const LIVE = '#ffe27a', CYAN = '#4fe3ff', BG0 = '#030814';
   const ELC = { start: '#2ee6a6', end: '#ff7a90', decision: '#ffb020', document: '#c4a5ff', manual: '#dbe9ff', system: '#4fe3ff', automated: '#00ffd5', external: '#8a96b0' };

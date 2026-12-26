@@ -8,7 +8,8 @@
   window.UNIMAP = function (A) {
     const { U, $, E } = A;
     const RAGL = { red: 'Red', amber: 'Amber', green: 'Green', grey: 'Not yet verified' };
-    const SHORT = { board: 'Board', comms: 'Comms & Strategy', finance: 'Finance', hr: 'People & HR', ops: 'Operations', ba: 'Business Associates', legal: 'Legal', tech: 'Technology', bd: 'Clients & BD', admin: 'Admin & Procurement' };
+    const SHORT = { board: 'Board', comms: 'Comms & Strategy', finance: 'Finance', hr: 'People & HR', ops: 'Operations', ba: 'Business Associates', legal: 'Legal', tech: 'Technology', bd: 'Clients & BD', admin: 'Admin & Procurement',
+      be: 'Business Excellence', pmo: 'PMO & MIS', coll: 'Collections & AR', cs: 'Client Success', qc: 'Quality Control', ia: 'Internal Audit' };
     const LINKK = { handover: 'Process hand-offs', flow: 'Document flows', requires: 'Prerequisites', controls: 'Controls used', reference: 'References' };
     const M_ICON = { manual: '👤', system: '🖥', automated: '⚙', external: '🌐' }, M_TXT = { manual: 'done by a person', system: 'done in a system', automated: 'automated', external: 'external party' };
     const dn = k => (U.data.depts.find(d => d.key === k) || {}).label || k, sn = k => SHORT[k] || dn(k);
