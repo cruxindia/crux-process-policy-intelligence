@@ -70,6 +70,7 @@ function route() {
   const h = location.hash.replace(/^#\/?/, '').split('/');
   if (h[0] === 'r' && h[1]) return viewRole(h[1].toUpperCase(), h[2] || 'overview');
   if (h[0] === 'd' && h[1]) return viewDept(h[1].toUpperCase(), h[2] || 'roles');
+  if (h[0] === 'c' && R.ix.hod) return viewCombine((h[1] || '').toUpperCase().split('+').filter(Boolean));
   home();
 }
 async function getRow(id) {
@@ -99,6 +100,8 @@ function home() {
      <div class="card"><div class="row"><h2 style="margin:0">All designations</h2><span class="sp"></span><span class="small mut">${D.length} roles</span></div>
        <div class="list" style="margin-top:6px">${D.slice().sort((a, b) => a.title.localeCompare(b.title)).map(d => `<a href="#/r/${E(d.id)}"><span class="id">${E(d.id)}</span><span class="tt"><b>${E(d.title)}</b>
          <small>${E(d.department_name || 'Department to be confirmed')} · ${d.kras ? `${d.kras} KRAs · ${d.kpis} KPIs` : 'KRAs to be confirmed'} · ${d.processes} process${d.processes === 1 ? '' : 'es'}</small></span></a>`).join('')}</div></div>
+     ${X.hod ? `<div class="card hodnote"><div class="row"><h2 style="margin:0">Combine roles</h2><span class="sp"></span><a class="btn" href="#/c/">Combine roles</a></div>
+       <p class="small" style="margin:6px 0 0">For one person who holds more than one designation: one sheet with the purposes, reporting lines, KRAs and KPIs, processes, approvals and documents of the roles chosen, and the steps where that person would check their own work.</p></div>` : ''}
      ${X.hod ? gapsCard(X.gaps || [], X.roles_without_charter || []) : ''}`);
   const q = $('#q'), res = $('#res');
   q.oninput = () => searchBox(q.value, res);
@@ -240,6 +243,66 @@ function docList(ids, label) {
   return `<div class="grp">${E(label)} <span class="n">${L.length}</span></div><div class="list">${L.map(i => `<button class="it" data-doc="${E(i)}"><span class="id">${E(i)}</span><span class="tt"><b>${E(title(i))}</b></span></button>`).join('')}</div>`;
 }
 function bindDocs(el) { $$('[data-doc]', el).forEach(a => { if (!a._b) { a._b = 1; a.addEventListener('click', e => { e.preventDefault(); openDoc(a.dataset.doc); }); } }); }
+
+/* ---------------- combine roles (26-Dec-2026) ----------------
+   One person may hold more than one designation (for example AVP – Human Resources and AVP – Business Excellence). The base stays one
+   charter per designation in each department; this sheet brings the chosen charters together – purposes, reporting lines, KRAs and KPIs,
+   processes, approvals and documents – and flags what the combination puts in one person's hands: doing and approving the same step,
+   reporting to oneself, reviewing for two departments. It is generated from the controlled charters; it is not itself a controlled document. */
+const nrm = s => String(s || '').toLowerCase().replace(/[^a-z0-9& ]+/g, ' ').replace(/\s+/g, ' ').trim();
+function combinePick(sel) {
+  const D = R.ix.designations.slice().sort((a, b) => a.title.localeCompare(b.title));
+  shell(`<a href="#/">All roles</a> › Combine roles`, `<h1>Combine roles</h1><p>For one person who holds more than one designation. Pick two or more roles: the sheet brings their charters together and flags what the combination puts in one person's hands.</p>`,
+    `<div class="card"><div class="search"><input id="cq" placeholder="Filter designations or departments" autocomplete="off"></div>
+      <div class="list" id="cl" style="margin-top:6px">${D.map(d => `<label class="it" style="cursor:pointer"><input type="checkbox" value="${E(d.id)}"${sel.includes(d.id) ? ' checked' : ''} style="margin-right:8px"><span class="id">${E(d.id)}</span><span class="tt"><b>${E(d.title)}</b> <small class="mut">· ${E(d.department_name || 'Department to be confirmed')}</small></span></label>`).join('')}</div>
+      <div class="row" style="margin-top:10px"><button class="btn red" id="cgo" disabled>Combine</button><span class="small mut" id="cn"></span></div></div>`);
+  const upd = () => { const v = $$('#cl input:checked').map(x => x.value); $('#cgo').disabled = v.length < 2; $('#cn').textContent = v.length ? `${v.length} selected` : 'Pick at least two roles'; };
+  $$('#cl input').forEach(x => x.onchange = upd); upd();
+  $('#cq').oninput = e => { const q = e.target.value.toLowerCase(); $$('#cl label').forEach(l => { l.hidden = !!q && !l.textContent.toLowerCase().includes(q); }); };
+  $('#cgo').onclick = () => { location.hash = '#/c/' + $$('#cl input:checked').map(x => x.value).join('+'); };
+}
+async function viewCombine(ids) {
+  ids = [...new Set(ids)].filter(i => R.ix.designations.some(d => d.id === i));
+  if (ids.length < 2) return combinePick(ids);
+  loading();
+  let rows; try { rows = await Promise.all(ids.map(getRow)); } catch (e) { return fail(e); }
+  if (rows.some(r => !r)) return fail('Not found');
+  const T = rows.map(r => r.title), dname = id => (R.ix.departments.find(g => g.id === id) || {}).name || id;
+  const deps = [...new Set(rows.flatMap(r => (r.departments && r.departments.length) ? r.departments : [r.department]).filter(Boolean))];
+  const flags = [];
+  rows.forEach(a => rows.forEach(b => { if (a !== b && a.reports_to && nrm(b.title) && nrm(a.reports_to).includes(nrm(b.title))) flags.push(`${a.title} reports to ${b.title}: for this part of the work the line manager has to be someone else (the next level up).`); }));
+  const byDoc = {}; rows.forEach((r, k) => (r.processes || []).forEach(p => { const x = byDoc[p.doc] = byDoc[p.doc] || { title: p.title, per: {} }; x.per[k] = p; }));
+  const sod = [];
+  Object.entries(byDoc).forEach(([doc, x]) => {
+    const ks = Object.keys(x.per); if (ks.length < 2) return;
+    const acts = {}; ks.forEach(k => (x.per[k].activities || []).forEach(([a, l]) => { (acts[a] = acts[a] || {})[k] = l; }));
+    Object.entries(acts).forEach(([a, m]) => {
+      const L = Object.entries(m), doer = L.filter(([, l]) => l === 'R' || l === 'A/R'), appr = L.filter(([, l]) => l === 'A' || l === 'A/R');
+      const pair = doer.find(([k1]) => appr.some(([k2]) => k2 !== k1));
+      if (pair) sod.push({ doc, title: x.title, act: a, doer: T[pair[0]], appr: appr.filter(([k2]) => k2 !== pair[0]).map(([k2]) => T[k2]).join(', ') });
+    });
+  });
+  if (deps.length > 1) flags.push(`The combination spans ${deps.length} departments (${deps.map(dname).join(', ')}). In CRUX Policy this person reviews for each department separately; a document reviewed for two departments by the same person is marked “same person – two departments”.`);
+  if (sod.length) flags.push(`${sod.length} step${sod.length === 1 ? '' : 's'} where one of these roles does the work and another approves it – the same person would check their own work. Name an independent approver for each (listed below).`);
+  const shared = Object.entries(byDoc).filter(([, x]) => Object.keys(x.per).length > 1).length;
+  const union = k => [...new Set(rows.flatMap(r => (r.docs && r.docs[k]) || []))];
+  const L = l => l ? `<span class="tag">${E((ROLE[l] || [l])[0])}</span>` : '<span class="mut">–</span>';
+  shell(`<a href="#/">All roles</a> › <a href="#/c/${ids.join('+')}">Combine roles</a> › ${E(T.join(' + '))}`,
+    `<h1>${E(T.join(' + '))}</h1><p>Combined sheet for one person holding ${rows.length} designations${deps.length ? ' · ' + E(deps.map(dname).join(' · ')) : ''}. Built from the position charters; HR issues the appointment and the charters stay the controlled documents.</p>
+     <div class="facts"><div><b>${rows.reduce((s, r) => s + (r.kras || []).length, 0)}</b>key result areas</div><div><b>${Object.keys(byDoc).length}</b>processes</div><div><b>${shared}</b>shared processes</div><div><b>${sod.length}</b>steps to give another approver</div></div>
+     <div class="row noprint" style="margin-top:12px"><button class="btn light" id="cpr">Print or save as PDF</button><a class="btn light" href="#/c/${ids.join('+')}" id="cch">Change the roles</a></div>`,
+    `<div class="card ${flags.length ? 'hodnote' : ''}"><h2>What the combination puts in one person's hands</h2>${flags.length ? `<ul class="clean">${flags.map(f => `<li>${E(f)}</li>`).join('')}</ul>` : '<p>Nothing found that needs a separate approver or line manager.</p>'}</div>
+     <div class="card"><h2>Why each role exists</h2>${rows.map(r => `<h3>${E(r.title)} <span class="small mut">${E(r.id)} · ${E(r.department_name || '')}</span></h3><p>${E(r.purpose || 'See the position charter.')}</p>
+       <p class="small">Reports to: ${E(r.reports_to || 'as set in the organisation structure (CON-002)')} · <a href="javascript:void 0" data-doc="${E(r.id)}">Open the position charter</a></p>`).join('')}</div>
+     <div class="card"><h2>Key result areas and KPIs</h2>${rows.map((r, k) => `<h3>${E(r.title)}</h3>${(r.kras || []).length ? `<ol>${r.kras.map(x => `<li><b>${E(x.title)}</b> – ${E(x.desc)}${(x.kpis || []).length ? `<br><span class="small mut">Measured by: ${x.kpis.map(n => { const p = (r.kpis || []).find(y => y.n === n); return p ? E(p.text) : 'KPI ' + n; }).join('; ')}</span>` : ''}</li>`).join('')}</ol>` : '<p class="mut">KRAs to be confirmed in the position charter.</p>'}`).join('')}
+       <p class="small mut">Targets for each KRA are set by the line manager of that role under HR-008; where one role reports to another of these roles, the next level up sets them.</p></div>
+     ${sod.length ? `<div class="card"><h2>Steps that need an independent approver</h2><div style="overflow:auto"><table><thead><tr><th>Document</th><th>Step</th><th>Does the work</th><th>Approves</th></tr></thead><tbody>${sod.map(s => `<tr><td><a href="javascript:void 0" data-doc="${E(s.doc)}">${E(s.doc)}</a> <span class="small mut">${E(s.title || '')}</span></td><td>${E(s.act)}</td><td>${E(s.doer)}</td><td>${E(s.appr)}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
+     <div class="card"><h2>Processes</h2><p class="small mut">Each role's part in each process (A = approves, R = does the work, A/R = both, C = consulted, I = informed, Step = has steps in the map).</p>
+       <div style="overflow:auto"><table><thead><tr><th>Document</th>${T.map(t => `<th>${E(t)}</th>`).join('')}</tr></thead><tbody>${Object.entries(byDoc).sort((a, b) => a[0].localeCompare(b[0])).map(([doc, x]) => `<tr><td><a href="javascript:void 0" data-doc="${E(doc)}">${E(doc)}</a> <span class="small mut">${E(x.title || title(doc))}</span></td>${rows.map((r, k) => `<td>${L(x.per[k] && x.per[k].role)}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>
+     <div class="card">${docList(union('approvals'), 'Approvals these roles give')}${docList([...union('role'), ...union('department')], 'Charters and department documents')}${docList(union('forms'), 'Forms and checklists')}</div>`);
+  bindDocs(app());
+  $('#cpr').onclick = () => window.print();
+}
 
 /* ---------------- quiz ---------------- */
 function quizStart(d) {

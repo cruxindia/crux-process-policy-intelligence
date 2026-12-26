@@ -1169,7 +1169,7 @@ async function deptDetail(k) {
   const row = $('#dx-' + k); if (!row) return; if (!row.hidden) { row.hidden = true; return; } row.hidden = false;
   const cell = row.firstElementChild; cell.innerHTML = '<span class="mut">Loading…</span>';
   if (!S.rvAll) try { S.rvAll = await rpc('gq_review_status', { p_k: S.k }); } catch (e) { S.rvAll = {}; }
-  const qs = S.qs.filter(q => q.dept === k && q.tier === 1), open = qs.filter(q => !S.ans[q.id]), docs = S.docs.filter(d => d.d === k), todo = docs.filter(d => !S.rvAll[d.id]);
+  const qs = S.qs.filter(q => q.dept === k && q.tier === 1), open = qs.filter(q => !S.ans[q.id]), docs = S.docs.filter(d => d.d === k), todo = docs.filter(d => { const r = S.rvAll[d.id]; return !r || (r.d ? !r.d[k] : !r.verdict); });   // per department (26-Dec-2026)
   const by = {}; qs.forEach(q => { const a = S.ans[q.id]; if (a) by[a.by] = (by[a.by] || 0) + 1; });
   cell.innerHTML = `<div class="grid2"><div><b>Questions not yet answered (${open.length})</b><ul class="small">${open.slice(0, 12).map(q => `<li>${E(q.text.slice(0, 110))}</li>`).join('')}${open.length > 12 ? `<li class="mut">…and ${open.length - 12} more</li>` : ''}</ul></div>
     <div><b>Documents not yet reviewed (${todo.length})</b><ul class="small">${todo.slice(0, 12).map(d => `<li><a href="#review/${E(d.id)}">${E(d.id)}</a> ${E(d.t)}</li>`).join('')}${todo.length > 12 ? `<li class="mut">…and ${todo.length - 12} more</li>` : ''}</ul></div></div>

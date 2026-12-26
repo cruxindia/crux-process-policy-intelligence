@@ -144,8 +144,13 @@ async function vLaw(id) {
 /* ---------------- Review Assist ---------------- */
 const VERD = { approved: ['ok', 'Approved'], approved_comments: ['ok', 'Approved with comments'], changes: ['bad', 'Changes requested'] };
 async function reviewStatus(force) { if (!S.rv || force) S.rv = await rpc('gq_review_status', { p_k: S.k }); return S.rv; }
-function rvState(id) { const r = (S.rv || {})[id], d = S.dmap[id]; if (!r) return 'todo'; if (d && r.v < d.v && r.verdict !== 'changes') return 'recheck'; return r.verdict; }   // recheck = approved earlier, changed since (e.g. by an answer)
-const isTodo = id => ['todo', 'recheck'].includes(rvState(id));
+/* Reviews are kept per department (26-Dec-2026): a person who holds several departments records each review for one of them; the same
+   person reviewing one document for two departments is allowed and flagged. k = the queue (department key, or 'x:' + key). */
+const defQ = id => { const d = S.dmap[id] || {}; return canDept(d.d) ? d.d : ((d.x || []).find(canDept) || d.d); };
+const rvOf = (id, k) => { const r0 = (S.rv || {})[id]; if (!r0) return null; const dk = String(k || defQ(id) || '').replace(/^x:/, ''); return r0.d ? (r0.d[dk] || null) : (r0.verdict ? r0 : null); };
+function rvState(id, k) { const r = rvOf(id, k), d = S.dmap[id]; if (!r || !r.verdict) return 'todo'; if (d && r.v < d.v && r.verdict !== 'changes') return 'recheck'; return r.verdict; }   // recheck = approved earlier, changed since (e.g. by an answer)
+const isTodo = (id, k) => ['todo', 'recheck'].includes(rvState(id, k));
+const otherRv = (id, k) => { const r0 = (S.rv || {})[id], dk = String(k || '').replace(/^x:/, ''); return Object.entries((r0 && r0.d) || {}).filter(([x, r]) => x !== dk && r.by === (S.me || {}).name); };
 async function vReview() {
   $('#main').innerHTML = '<div class="loading">Loading…</div>';
   try { await reviewStatus(true); } catch (e) { $('#main').innerHTML = `<div class="card empty">${E(e.message)}</div>`; return; }
@@ -154,18 +159,18 @@ async function vReview() {
   if (!S.rdept || !depts.some(([k]) => k === S.rdept)) S.rdept = (depts[0] || [])[0];
   const filt = S.rfilt || 'todo';
   const mine = queueOf(S.rdept);
-  const cnt = s => mine.filter(d => rvState(d.id) === s || (s === 'done' && ['approved', 'approved_comments'].includes(rvState(d.id)))).length;
-  const todo = mine.filter(d => isTodo(d.id)), done = cnt('done'), nre = cnt('recheck');
-  const L = mine.filter(d => filt === 'all' || (filt === 'done' ? ['approved', 'approved_comments'].includes(rvState(d.id)) : filt === 'todo' ? isTodo(d.id) : rvState(d.id) === filt));
+  const Q = S.rdept, cnt = s => mine.filter(d => rvState(d.id, Q) === s || (s === 'done' && ['approved', 'approved_comments'].includes(rvState(d.id, Q)))).length;
+  const todo = mine.filter(d => isTodo(d.id, Q)), done = cnt('done'), nre = cnt('recheck');
+  const L = mine.filter(d => filt === 'all' || (filt === 'done' ? ['approved', 'approved_comments'].includes(rvState(d.id, Q)) : filt === 'todo' ? isTodo(d.id, Q) : rvState(d.id, Q) === filt));
   const briefMin = todo.length * 3, fullMin = todo.reduce((a, d) => a + (d.rm || 4), 0);
   $('#main').innerHTML = `<h1>Review</h1><p class="mut">Each document opens as a one-minute brief with its flowchart, RACI, linked documents and laws beside it. Read the full text only where you need to, then approve or send comments. Click any reference to open it on the right.</p>
-    <div class="chips">${depts.map(([k, l]) => { const m = queueOf(k), dn = m.filter(d => ['approved', 'approved_comments'].includes(rvState(d.id))).length;
+    <div class="chips">${depts.map(([k, l]) => { const m = queueOf(k), dn = m.filter(d => ['approved', 'approved_comments'].includes(rvState(d.id, k))).length;
       return `<button class="chip${k === S.rdept ? ' on' : ''}${dn === m.length && m.length ? ' done' : ''}" data-d="${k}"><b>${E(l)}</b><span class="n">${dn}/${m.length}</span></button>`; }).join('')}</div>
     <div class="card"><div class="row"><b style="flex:1">${E(qName(S.rdept))}: ${done} of ${mine.length} reviewed</b>${todo.length ? `<button class="btn" id="rvgo">${done ? 'Continue' : 'Start'} reviewing ▶</button>` : '<span class="tag ok">All reviewed</span>'}</div>
       <div class="bar"><i style="width:${mine.length ? 100 * done / mine.length : 0}%"></i></div>
       <div class="small mut">${todo.length} to go${nre ? ` (${nre} changed since approval – quick re-check)` : ''} · about ${briefMin} minutes using the briefs (${fullMin} minutes if every document were read in full) · ${cnt('changes')} sent back with changes</div></div>
     <div class="row noprint">${[['todo', 'To review'], ...(nre ? [['recheck', `Changed since approval (${nre})`]] : []), ['changes', 'Changes requested'], ['done', 'Approved'], ['all', 'All']].map(([k, l]) => `<button class="chip${k === filt ? ' on' : ''}" data-f="${k}">${l}</button>`).join('')}</div>
-    <div class="card list" style="padding:6px 14px">${L.map(d => { const st = rvState(d.id), r = (S.rv || {})[d.id], v = VERD[st];
+    <div class="card list" style="padding:6px 14px">${L.map(d => { const st = rvState(d.id, Q), r = rvOf(d.id, Q), v = VERD[st];
       return `<a class="it" href="#review/${E(d.id)}"><span class="id">${E(d.id)}</span><span style="flex:1">${E(d.t)}<br><span class="small mut">${d.rm || '–'} min full read${r ? ` · last: ${E(r.by)} ${when(r.at)}` : ''}</span></span>${v ? `<span class="tag ${v[0]}">${v[1]}</span>` : st === 'recheck' ? '<span class="tag warn" title="Approved earlier; the document has changed since">Changed – re-check</span>' : '<span class="tag">To review</span>'}</a>`; }).join('') || '<div class="empty">Nothing here.</div>'}</div>`;
   $('#main').querySelectorAll('[data-d]').forEach(b => b.onclick = () => { S.rdept = b.dataset.d; vReview(); });
   $('#main').querySelectorAll('[data-f]').forEach(b => b.onclick = () => { S.rfilt = b.dataset.f; vReview(); });
@@ -184,10 +189,15 @@ async function vReviewDoc(id) {
   $('#main').innerHTML = '<div class="loading">Loading ' + E(id) + '…</div>';
   let d; try { d = await getDoc(id); await reviewStatus(); loadLaws().catch(() => {}); } catch (e) { $('#main').innerHTML = `<div class="card empty">${E(e.message)}</div>`; return; }
   const sm = d.summary || {}, refs = d.refs || { laws: [], xref: [] };
-  const qk = canDept(d.dept) ? d.dept : 'x:' + ((d.xdepts || []).find(canDept) || d.dept);
+  const inQ = k => k && queueOf(k).some(x => x.id === id);
+  const qk = inQ(S.rdept) ? S.rdept : canDept(d.dept) ? d.dept : 'x:' + ((d.xdepts || []).find(canDept) || d.dept);
+  // the departments this person can record the review for: the document's own and its cross-department reviewers, among their own departments
+  const mineD = ((S.me || {}).depts || []).filter(canDept), docD = [d.dept, ...(d.xdepts || [])];
+  const forD = [...new Set([qk.replace(/^x:/, ''), ...docD.filter(x => mineD.includes(x))])].filter(x => docD.includes(x) && canDept(x));
   const queue = queueOf(qk), qi = queue.findIndex(x => x.id === id);
-  const nextTodo = queue.slice(qi + 1).concat(queue.slice(0, qi)).find(x => isTodo(x.id));
-  const st = rvState(id), last = (d.reviews || [])[0];
+  const nextTodo = queue.slice(qi + 1).concat(queue.slice(0, qi)).find(x => isTodo(x.id, qk));
+  const st = rvState(id, qk), qd = qk.replace(/^x:/, ''), last = (d.reviews || []).find(r => r.dept === qd) || (d.reviews || [])[0];
+  const mineElse = otherRv(id, qk);
   const secName = i => (i != null && d.spec.sections[i]) ? `§${i + 1}` : '';
   const jump = i => i != null && d.spec.sections[i] ? ` <a class="jump" data-j="${i}" title="${E(d.spec.sections[i].h)}">${secName(i)}</a>` : '';
   const ra = raciOf(d);
@@ -200,6 +210,7 @@ async function vReviewDoc(id) {
       <div class="rv-l">
         <div class="card rvhead"><div class="ctl small mut">CRUX_${E(d.id)} · Version 1.${d.v - 1} · Owner: ${E(d.owner || '')} · ${sm.read_min || '–'} min to read in full</div><h1>${E(d.title)}</h1>${window.COMMENTS ? '<div class="noprint" style="float:right;margin-top:-34px">' + COMMENTS.button() + '</div>' : ''}
           ${VERD[st] ? `<span class="tag ${VERD[st][0]}">${VERD[st][1]}${last ? ' – ' + E(last.by) + ', ' + when(last.at) : ''}</span>` : st === 'recheck' && last ? `<span class="tag warn">Approved v1.${last.v - 1} by ${E(last.by)}, ${when(last.at)} – changed since</span>` : '<span class="tag">Not reviewed yet</span>'}
+          ${mineElse.length ? `<div class="res wait noprint" style="margin-top:8px">You already reviewed this document for ${mineElse.map(([x, r]) => `<b>${E(deptName(x))}</b> (${E((VERD[r.verdict] || ['', r.verdict])[1])}, ${when(r.at)})`).join(', ')}. You may record a review for ${E(deptName(qd))} as well – it is allowed and shown as <b>same person – two departments</b>.${mineElse.some(([, r]) => r.verdict === 'approved' && r.v === d.v) && st === 'todo' ? ' <button class="btn sm" id="rvsame">Same decision for ' + E(deptName(qd)) + '</button>' : ''}</div>` : ''}
           ${st === 'recheck' && last ? `<div class="res wait" style="margin-top:8px"><b>What changed since it was approved:</b><ul class="small" style="margin:4px 0 0">${(d.history || []).filter(h => h.v > last.v).map(h => `<li>v1.${h.v - 1} · ${when(h.at)} · ${E(h.by || '')}: ${E(h.reason || '')}</li>`).join('')}</ul><span class="small mut">Check these changes, then approve again or ask for changes.</span></div>` : ''}</div>
         <div class="card brief"><div class="row"><b style="flex:1">Brief</b><span class="tag" title="How this brief was made">${E(sm.source || 'document text')}</span></div>
           <p class="gist">${linkRefs(E(sm.gist || ''), id)}</p>
@@ -210,7 +221,7 @@ async function vReviewDoc(id) {
           ${(sm.check || []).length ? `<h3>Check before you approve</h3>${sm.check.map((c, i) => `<label class="ck"><input type="checkbox" data-ck="${i}"> ${E(c.t)}${jump(c.s)}</label>`).join('')}` : ''}
         </div>
         <details class="card full" id="rvfull"><summary><b>Read the full document</b> <span class="mut small">(${sm.read_min || '–'} min)</span></summary><div id="rvdoc"></div></details>
-        <div class="card act" id="rvact"><b>Your review</b>
+        <div class="card act" id="rvact"><b>Your review</b>${forD.length > 1 ? ` <span class="small">for <select id="rvdept" style="width:auto">${forD.map(x => `<option value="${E(x)}"${x === qd ? ' selected' : ''}>${E(deptName(x))}</option>`).join('')}</select></span>` : ` <span class="small mut">for ${E(deptName(qd))}</span>`}
           <div class="row" style="margin:8px 0"><select id="rvsec" style="max-width:280px"><option value="">General comment</option>${d.spec.sections.map((s, i) => `<option value="${i}">§${i + 1} ${E(s.h)}</option>`).join('')}</select><span class="small mut">Comment on the whole document or a section</span></div>
           <textarea id="rvc" placeholder="What should change? e.g. “Approval is by the Branch Manager, not the Zonal Head” – leave empty to approve as it is"></textarea>
           <div id="rvlist"></div>
@@ -226,7 +237,7 @@ async function vReviewDoc(id) {
           <h3>Referred to by</h3><div class="refchips">${(d.cited_by || []).map(x => `<a class="ref rd chipref" data-doc="${E(x)}">${E(x)} <span>${E(docTitle(x))}</span></a>`).join('') || '<span class="mut small">None</span>'}</div></div>
         <div data-p="laws" hidden id="rvlaws"></div>
         <div data-p="ans" hidden>${qs.length ? qs.map(q => `<div class="qa"><div class="small"><b>${E(deptName(q.dept))}:</b> ${E(q.text)}</div><div class="small ${S.ans[q.id] ? '' : 'mut'}">${S.ans[q.id] ? E(answerText(q, S.ans[q.id])) + ' – ' + E(S.ans[q.id].by || '') : 'Not answered yet'}</div></div>`).join('') : '<p class="mut">No questions are linked to this document.</p>'}</div>
-        <div data-p="hist" hidden>${(d.reviews || []).map(r => `<div class="qa"><span class="tag ${VERD[r.verdict][0]}">${VERD[r.verdict][1]}</span> <b>${E(r.by)}</b> <span class="mut small">${when(r.at)} · v1.${(r.v || 1) - 1}</span>${(r.comments || []).map(c => `<div class="small">${c.s != null && c.s !== '' ? `<a class="jump" data-j="${c.s}">§${+c.s + 1}</a> ` : ''}${E(c.t)}</div>`).join('')}</div>`).join('') || '<p class="mut small">No reviews yet.</p>'}
+        <div data-p="hist" hidden>${(d.reviews || []).map(r => `<div class="qa"><span class="tag ${VERD[r.verdict][0]}">${VERD[r.verdict][1]}</span> <b>${E(r.by)}</b> <span class="mut small">${when(r.at)} · v1.${(r.v || 1) - 1}${r.dept ? ' · for ' + E(deptName(r.dept)) : ''}</span>${r.same ? ' <span class="tag warn" title="The same person also reviewed this document for another department">same person – two departments</span>' : ''}${(r.comments || []).map(c => `<div class="small">${c.s != null && c.s !== '' ? `<a class="jump" data-j="${c.s}">§${+c.s + 1}</a> ` : ''}${E(c.t)}</div>`).join('')}</div>`).join('') || '<p class="mut small">No reviews yet.</p>'}
           <h3>Versions</h3>${(d.history || []).map(h => `<div class="small">v1.${h.v - 1} · ${E(h.reason || '')} <span class="mut">– ${E(h.by || '')}, ${when(h.at)}</span></div>`).join('') || '<p class="mut small">Version 1.0 as issued.</p>'}</div>
       </div></div>
     </div>`;
@@ -265,7 +276,10 @@ async function vReviewDoc(id) {
     if (verdict !== 'approved' && !comments.length) return toast('Add a comment first');
     $('#rvact').querySelectorAll('button').forEach(b => b.disabled = true);
     try {
-      await rpc('gq_review_save', { p_k: S.k, p_doc: id, p_verdict: verdict, p_comments: comments, p_minutes: Math.round((Date.now() - S.rvT0) / 6000) / 10 });
+      const pd = ($('#rvdept') || {}).value || qd;
+      const res = await rpc('gq_review_save', { p_k: S.k, p_doc: id, p_verdict: verdict, p_comments: comments, p_minutes: Math.round((Date.now() - S.rvT0) / 6000) / 10, p_dept: pd });
+      if (res && res.denied) throw new Error(res.error || 'Not allowed');
+      if (res && res.same_person) toast('Saved – flagged: you also reviewed this document for another department', 5000);
       S.rv = null; await reviewStatus(true);
       if (verdict !== 'approved' && $('#rvapply').checked && canDept(d.dept)) {
         toast('✓ Review saved', 4000);
@@ -281,6 +295,7 @@ async function vReviewDoc(id) {
   $('#rvok').onclick = () => { if ($('#rvc').value.trim() || comments.length) return toast('You have comments – use “Approve with comments” or “Request changes”'); send('approved'); };
   $('#rvokc').onclick = () => send('approved_comments');
   $('#rvchg').onclick = () => send('changes');
+  const sm2 = $('#rvsame'); if (sm2) sm2.onclick = () => { if ($('#rvc').value.trim() || comments.length) return toast('You have comments – use the buttons below'); send('approved'); };
 }
 
 /* ---------------- hook into the app ---------------- */
